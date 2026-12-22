@@ -47,6 +47,10 @@ private struct TableCommands: Commands {
             }.disabled(studio.recent.isEmpty)
             Button("Browse Folder…") { studio.chooseFolder() }
             Button("Save Boards As…") { studio.save() }.keyboardShortcut("s")
+            Divider()
+            Button("Export PDF…") { studio.export(.pdf) }.disabled(studio.tiles.isEmpty)
+                .keyboardShortcut("e", modifiers: [.shift, .command])
+            Button("Export SVG…") { studio.export(.svg) }.disabled(studio.tiles.isEmpty)
         }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { studio.undo() }.keyboardShortcut("z").disabled(!studio.canUndo)
@@ -199,6 +203,16 @@ struct Workbench: View {
                 IconButton("sidebar.left", "Boards or tile palette  ⌘B") { studio.toggleBoards() }
                 IconButton("folder", "Open boards  ⌘O") { studio.open() }
                 IconButton("square.and.arrow.down", "Save boards as JSON  ⌘S") { studio.save() }
+                Menu {
+                    Button("Export PDF…") { studio.export(.pdf) }
+                    Button("Export SVG…") { studio.export(.svg) }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 31, height: 30).contentShape(Rectangle())
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .fixedSize().disabled(studio.tiles.isEmpty)
+                    .accessibilityLabel("Export figure").help("Export PDF or SVG")
                 Color.rule.frame(width: 1, height: 19).padding(.horizontal, 6)
                 SettingsLink {
                     Image(systemName: "gearshape")

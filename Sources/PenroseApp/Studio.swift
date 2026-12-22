@@ -88,6 +88,7 @@ struct Workspace: Codable {
         let state: Workspace
         let fit: Bool
         let file: Bool
+        let source: URL?
     }
     private var undoStack: [Change] = []
     private var redoStack: [Change] = []
@@ -97,6 +98,8 @@ struct Workspace: Codable {
     @Published private(set) var recent: [URL] = []
     @Published private(set) var folder: URL?
     @Published var libraryRevision = 0
+    @Published var expandedFolders = Set<URL>()
+    @Published private(set) var lastBoard: URL?
     private let recentKey = "Penrose.recent"
     private let folderKey = "Penrose.folder"
 
@@ -151,7 +154,7 @@ struct Workspace: Codable {
     }
 
     private func commit(_ state: Workspace, fit: Bool = false, file: Bool = false) {
-        undoStack.append(Change(state: document, fit: fit, file: file))
+        undoStack.append(Change(state: document, fit: fit, file: file, source: lastBoard))
         if undoStack.count > 150 { undoStack.removeFirst() }
         redoStack.removeAll()
         apply(state, fit: fit)
@@ -172,18 +175,19 @@ struct Workspace: Codable {
             state.bars = document.bars
             state.strict = document.strict
         }
+        if change.file { lastBoard = change.source }
         apply(state, fit: change.fit)
     }
 
     func undo() {
         guard let last = undoStack.popLast() else { return }
-        redoStack.append(Change(state: document, fit: last.fit, file: last.file))
+        redoStack.append(Change(state: document, fit: last.fit, file: last.file, source: lastBoard))
         restore(last)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(Change(state: document, fit: next.fit, file: next.file))
+        undoStack.append(Change(state: document, fit: next.fit, file: next.file, source: lastBoard))
         restore(next)
     }
 
@@ -271,6 +275,7 @@ struct Workspace: Codable {
 
     func browse(_ url: URL) {
         guard url.isFileURL else { return }
+        if folder != url { expandedFolders.removeAll() }
         folder = url
         showingBoards = true
         if savesSession { UserDefaults.standard.set(url, forKey: folderKey) }
@@ -282,6 +287,7 @@ struct Workspace: Codable {
     }
 
     private func remember(_ url: URL) {
+        lastBoard = url
         recent = [url] + recent.filter { $0 != url }.prefix(11)
         libraryRevision += 1
         if savesSession { UserDefaults.standard.set(recent.map(\.path), forKey: recentKey) }
@@ -292,6 +298,22 @@ struct Workspace: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(document).write(to: url, options: .atomic)
         remember(url)
+    }
+
+    func export(_ format: FigureExporter.Format) {
+        guard !tiles.isEmpty else { return }
+        let panel = NSSavePanel()
+        let type: UTType = format == .pdf ? .pdf : .svg
+        panel.allowedContentTypes = [type]
+        panel.nameFieldStringValue = "Penrose." + (format == .pdf ? "pdf" : "svg")
+        panel.title = "Export current patch"
+        panel.prompt = "Export"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try FigureExporter.data(tiles, format: format, marks: document.marks,
+                                               bars: document.bars, style: preferences.style)
+            try data.write(to: url, options: .atomic)
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func save() {

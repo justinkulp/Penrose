@@ -51,9 +51,11 @@ struct BoardFolder: View {
 private struct BoardBranch: View {
     let url: URL
     @ObservedObject var studio: Studio
-    @State private var expanded = false
+    private var expanded: Bool { studio.expandedFolders.contains(url) }
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        DisclosureGroup(isExpanded: Binding(get: { expanded }, set: { show in
+            if show { studio.expandedFolders.insert(url) } else { studio.expandedFolders.remove(url) }
+        })) {
             if expanded { AnyView(BoardFolder(folder: url, studio: studio)) }
         } label: {
             Label(url.lastPathComponent, systemImage: "folder")
@@ -71,7 +73,8 @@ private struct BoardRow: View {
             Label(url.deletingPathExtension().lastPathComponent, systemImage: "doc")
                 .lineLimit(1).truncationMode(.middle)
                 .padding(7).frame(maxWidth: .infinity, alignment: .leading)
-                .background(hovered ? Color.mist : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(studio.lastBoard == url ? Color.pine : Color.ink)
+                .background(studio.lastBoard == url ? Color.mist : (hovered ? Color.ink.opacity(0.05) : .clear), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovered = $0 }.help(url.path)

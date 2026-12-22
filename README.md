@@ -23,11 +23,13 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | Save a JSON copy or open one | ⌘S and ⌘O |
 | Help | ⌘/ |
 
-Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Single-click a file to open it. Press ⌘B again to hide the browser. You can also use **File → Open Recent** or drop a file or folder onto the window.
+Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Single-click a file to open it. Press ⌘B again to hide the browser. When you return, open folders stay expanded and the last saved or opened file is highlighted. You can also use **File → Open Recent** or drop a file or folder onto the window.
 
 Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile colors and outlines, hide the dot grid, or use monochrome Ammann lines. These preferences stay on this Mac.
 
 Both boards and marking settings restore on this Mac. Opening a file replaces both boards and can be undone. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
+
+Use **File → Export PDF** (⇧⌘E), **Export SVG** or the export icon to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
 ## Patch tools
 

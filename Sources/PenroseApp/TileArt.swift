@@ -1,16 +1,37 @@
 import AppKit
 import PenroseCore
 
+extension Kind {
+    var paletteIndex: Int {
+        switch self {
+        case .thick, .kite: return 0
+        default: return 1
+        }
+    }
+}
+
 /// Store opaque colours as sRGB bytes, independent of the display profile.
 struct TileStyle: Equatable, Codable {
     static let standardWidth: CGFloat = 1.45
     var outlineWidth = standardWidth
     var monochromeBars = false
-    private var large = 0xF9B85B
-    private var small = 0x52B6B0
+    private static let defaults = [0xF9B85B, 0x52B6B0, 0xAD95DA]
+    private static let pale = [0xFDE6C4, 0xC1E5DF, 0xE2D9F2]
+    private var large = defaults[0]
+    private var small = defaults[1]
+    // Absence of the third swatch is valid in earlier preferences.
+    private var third: Int?
+
+    private func swatch(_ index: Int) -> Int {
+        switch index {
+        case 0: return large
+        case 1: return small
+        default: return third ?? Self.defaults[2]
+        }
+    }
 
     func color(_ kind: Kind) -> NSColor {
-        TileArt.rgb(kind == .thick || kind == .kite ? large : small)
+        TileArt.rgb(swatch(kind.paletteIndex))
     }
 
     mutating func setColor(_ value: NSColor, for kind: Kind) {
@@ -19,17 +40,19 @@ struct TileStyle: Equatable, Codable {
             Int((max(0, min(1, component)) * 255).rounded())
         }
         let rgb = (byte(c.redComponent) << 16) | (byte(c.greenComponent) << 8) | byte(c.blueComponent)
-        if kind == .thick || kind == .kite { large = rgb } else { small = rgb }
+        switch kind.paletteIndex {
+        case 0: large = rgb
+        case 1: small = rgb
+        default: third = rgb == Self.defaults[2] ? nil : rgb
+        }
     }
 
-    fileprivate func fillColor(_ kind: Kind, bars: Bool) -> NSColor {
-        let base = color(kind)
+    fileprivate func fillColor(_ index: Int, bars: Bool) -> NSColor {
+        let base = TileArt.rgb(swatch(index))
         guard bars else { return base }
         // Retain the original pale palette and give custom fills the same
         // contrast treatment so all five line families remain legible.
-        if base == TileStyle().color(kind) {
-            return TileArt.rgb(kind == .thick || kind == .kite ? 0xFDE6C4 : 0xC1E5DF)
-        }
+        if swatch(index) == Self.defaults[index] { return TileArt.rgb(Self.pale[index]) }
         return base.blended(withFraction: 0.64, of: .white) ?? base
     }
 }
@@ -43,25 +66,51 @@ enum TileArt {
                 blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
-    private static let ink = rgb(0x203847).cgColor
-    private static let paper = rgb(0xF9F8F4).cgColor
+    private static let ink = rgb(0x203847)
+    private static let paper = rgb(0xF9F8F4)
     private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4].map(rgb)
     private static let phi = (1 + CGFloat(5).squareRoot()) / 2
 
-    private static func index(_ kind: Kind) -> Int {
-        (kind == .thick || kind == .kite) ? 0 : 1
-    }
+    /// One named compound path per paint operation. The board and both
+    /// vector formats consume the very same curves and line widths.
+    struct Layer {
+        let id: String
+        let path: CGPath
+        let color: NSColor
+        var stroke: CGFloat? = nil
+        var join: CGLineJoin = .miter
 
-    static func color(_ kind: Kind) -> NSColor { TileStyle().color(kind) }
+        func paint(in context: CGContext) {
+            context.addPath(path)
+            if let stroke {
+                context.setLineWidth(stroke)
+                context.setLineJoin(join)
+                context.setLineCap(.round)
+                context.setStrokeColor(color.cgColor)
+                context.strokePath()
+            } else {
+                context.setFillColor(color.cgColor)
+                context.fillPath()
+            }
+        }
+    }
 
     static func draw(_ tiles: [Tile], in context: CGContext, scale: CGFloat,
                      marks: Bool, bars: Bool, fill: Bool = true,
                      style: TileStyle = TileStyle()) {
-        guard scale > 0, !tiles.isEmpty else { return }
         context.saveGState()
         defer { context.restoreGState() }
+        for layer in layers(tiles, scale: scale, marks: marks, bars: bars, fill: fill, style: style) {
+            layer.paint(in: context)
+        }
+    }
 
-        let fills = [CGMutablePath(), CGMutablePath()]
+    static func layers(_ tiles: [Tile], scale: CGFloat, marks: Bool, bars: Bool,
+                       fill: Bool = true, style: TileStyle, defects: Patch? = nil) -> [Layer] {
+        guard scale > 0, let family = tiles.first?.kind.family else { return [] }
+        let decorated = family == .rhombs || family == .kites
+        let marks = marks && decorated, bars = bars && decorated
+        let fills = (0..<3).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
         let lines = lineColors.map { _ in CGMutablePath() }
         let arrows = CGMutablePath(), dots = CGMutablePath(), rings = CGMutablePath()
@@ -72,7 +121,7 @@ enum TileArt {
             let polygon = CGMutablePath()
             polygon.addLines(between: tile.vertices.map(\.point))
             polygon.closeSubpath()
-            if fill { fills[index(tile.kind)].addPath(polygon) }
+            if fill { fills[tile.kind.paletteIndex].addPath(polygon) }
             outline.addPath(polygon)
             guard marks || bars else { continue }
 
@@ -100,44 +149,44 @@ enum TileArt {
 
         // Each layer is painted once across the whole patch. This avoids darker
         // shared edges and lets the transverse dart bar bridge the notch.
+        var layers = [Layer]()
         if fill {
-            let palette = [Kind.thick, .thin].map { style.fillColor($0, bars: bars) }
-            for i in fills.indices {
-                context.setFillColor(palette[i].cgColor)
-                context.addPath(fills[i])
-                context.fillPath()
+            for i in fills.indices where !fills[i].isEmpty {
+                layers.append(Layer(id: "tiles-\(i)", path: fills[i], color: style.fillColor(i, bars: bars)))
             }
         }
-
-        context.setLineJoin(.miter)
-        context.setLineCap(.round)
-        context.setLineWidth(width * style.outlineWidth / TileStyle.standardWidth)
-        context.setStrokeColor(ink)
-        context.addPath(outline)
-        context.strokePath()
-
+        layers.append(Layer(id: "outlines", path: outline, color: ink,
+                            stroke: width * style.outlineWidth / TileStyle.standardWidth))
         if bars {
-            context.setLineWidth(width * 1.15)
-            for i in lines.indices {
-                context.setStrokeColor(style.monochromeBars ? NSColor.black.cgColor : lineColors[i].cgColor)
-                context.addPath(lines[i])
-                context.strokePath()
+            for i in lines.indices where !lines[i].isEmpty {
+                layers.append(Layer(id: "ammann-\(i)", path: lines[i],
+                                    color: style.monochromeBars ? .black : lineColors[i], stroke: width * 1.15))
             }
         }
-
-        if marks {
-            context.setLineJoin(.round)
-            context.setLineWidth(width * 1.2)
-            context.setStrokeColor(ink)
-            context.addPath(arrows)
-            context.strokePath()
-            context.setFillColor(ink)
-            context.addPath(dots)
-            context.fillPath()
-            context.setFillColor(paper)
-            context.addPath(rings)
-            context.fillPath()
+        if !arrows.isEmpty {
+            layers.append(Layer(id: "arrows", path: arrows, color: ink, stroke: width * 1.2, join: .round))
         }
+        if !dots.isEmpty { layers.append(Layer(id: "vertices", path: dots, color: ink)) }
+        if !rings.isEmpty { layers.append(Layer(id: "rings", path: rings, color: paper)) }
+        if let defects {
+            let red = NSColor(srgbRed: 0.84, green: 0.17, blue: 0.20, alpha: 1)
+            if !defects.mismatchedEdges.isEmpty {
+                let path = CGMutablePath()
+                for edge in defects.mismatchedEdges {
+                    path.move(to: edge.a.point)
+                    path.addLine(to: edge.b.point)
+                }
+                layers.append(Layer(id: "defect-edges", path: path, color: red, stroke: 3.8 / scale))
+            }
+            if !defects.mismatchedVertices.isEmpty {
+                let path = CGMutablePath()
+                for vertex in defects.mismatchedVertices {
+                    path.addEllipse(in: circle(vertex.point, 5 / scale))
+                }
+                layers.append(Layer(id: "defect-vertices", path: path, color: red))
+            }
+        }
+        return layers
     }
 
     private static func circle(_ p: CGPoint, _ r: CGFloat) -> CGRect {
@@ -209,7 +258,7 @@ enum TileArt {
     /// In all 40 poses, check every normal and reverse every shared-edge
     /// traversal. Reversal must preserve both the segment and its colour.
     static func validateBars() -> Bool {
-        for kind in Kind.allCases {
+        for kind in Kind.allCases where kind.family == .rhombs || kind.family == .kites {
             for turn in 0..<10 {
                 let tile = Tile(kind, turn: turn)
                 let lines = segments(tile.edges, family: kind.family)

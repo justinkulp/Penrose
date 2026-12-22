@@ -72,7 +72,7 @@ struct Guide: View {
                 shortcut("Space + drag", "Pan", "F", "Fit tiles")
                 shortcut("⌘Z / ⇧⌘Z", "Undo / Redo", "⌘N", "Clear current board")
             }.font(.system(size: 12))
-            Text("Each tile set keeps its own board. Both restore on launch. Use ⌘S to save a copy and ⌘O to open it.")
+            Text("Each tile set keeps its own board. Use ⌘S to save a copy and ⌘O to open it. ⌘B toggles the folder browser. File → Export saves the current patch as PDF or SVG.")
                 .foregroundStyle(Color.quiet)
             HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
         }.font(.system(size: 13)).lineSpacing(2).padding(25).frame(width: 535).foregroundStyle(Color.ink)

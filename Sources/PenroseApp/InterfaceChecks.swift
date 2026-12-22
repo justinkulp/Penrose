@@ -202,6 +202,20 @@ import PenroseCore
     } else { require(false, "Cartwheel must be fillable") }
     studio.undo()
     studio.undo()
+    do {
+        for family in Family.allCases {
+            let tiles = Example.choices(family)[0].tiles(family)
+            let pdf = try FigureExporter.data(tiles, format: .pdf, marks: true, bars: true, style: TileStyle())
+            let svg = try FigureExporter.data(tiles, format: .svg, marks: true, bars: true, style: TileStyle())
+            let doc = CGDataProvider(data: pdf as CFData).flatMap { CGPDFDocument($0) }
+            require(doc?.numberOfPages == 1 && doc?.page(at: 1)?.getBoxRect(.mediaBox).isEmpty == false &&
+                    pdf.range(of: Data("/Subtype /Image".utf8)) == nil, "Vector PDF · " + family.title)
+            let parsed = try XMLDocument(data: svg, options: [])
+            let source = String(decoding: svg, as: UTF8.self)
+            require(parsed.rootElement()?.localName == "svg" && source.contains("<path") &&
+                    !source.contains("<image") && !source.contains("nan"), "Vector SVG · " + family.title)
+        }
+    } catch { require(false, "Export failed \(error)") }
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")
@@ -212,12 +226,17 @@ import PenroseCore
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         let file = root.appendingPathComponent("Rosette.json")
+        studio.browse(root)
+        studio.expandedFolders.insert(folder)
+        studio.toggleBoards()
+        studio.toggleBoards()
+        require(studio.showingBoards && studio.expandedFolders.contains(folder), "Return to expanded folder tree")
         try studio.saveBoard(file)
         studio.start(nil)
         let children = try BoardFolder.children(root)
         require(children.count == 2 && children[0].hasDirectoryPath, "Folder tree lists nested folders and JSON")
         try studio.readBoard(file)
-        require(studio.tiles == state.tiles && studio.recent == [file], "Open saved board and deduplicate Recents")
+        require(studio.tiles == state.tiles && studio.recent == [file] && studio.lastBoard == file, "Open saved board and deduplicate Recents")
         studio.undo()
         require(studio.tiles.isEmpty, "Undo opening a file")
         studio.redo()
