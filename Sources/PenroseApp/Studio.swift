@@ -63,6 +63,17 @@ struct Workspace: Codable {
     @Published var hintIsError = false
     @Published var zoom = 100
     @Published var helpVisible = false
+    @Published private(set) var analysis: BoundaryAnalysis?
+
+    func showAnalysis(_ enabled: Bool) {
+        analysis = enabled ? BoundaryAnalysis(tiles) : nil
+    }
+
+    func placeForced(all: Bool) {
+        guard let a = analysis, !a.moves.isEmpty, !a.forcedConflict else { return }
+        edit(tiles + (all ? a.moves : [a.moves[0]]))
+    }
+
     @Published var operation: PatchOperation?
     @Published var inspection: Tile?
     @Published private(set) var canUndo = false
@@ -114,6 +125,7 @@ struct Workspace: Codable {
         selection = nil
         document = state
         patch = Patch(state.tiles)
+        if analysis != nil { showAnalysis(true) }
         canUndo = !undoStack.isEmpty
         canRedo = !redoStack.isEmpty
         if changedFamily {

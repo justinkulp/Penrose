@@ -36,6 +36,10 @@ struct PatchActions: View {
                 Label(PatchOperation.convert.title(for: studio.family) + "…", systemImage: "arrow.triangle.2.circlepath")
             }
         }.disabled(studio.tiles.isEmpty)
+        Divider()
+        Toggle("Show forced moves and dead ends", isOn: Binding(
+            get: { studio.analysis != nil }, set: { studio.showAnalysis($0) }))
+            .keyboardShortcut("g", modifiers: [.command])
     }
 }
 
@@ -156,5 +160,36 @@ struct TransformSheet: View {
             }
         }
         .frame(height: 315).background(Color.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct FitBar: View {
+    @ObservedObject var studio: Studio
+    let info: BoundaryAnalysis
+    var body: some View {
+        HStack(spacing: 10) {
+            Label("\(info.moves.count) forced", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(Color.pine).help("Distinct tiles that are the only local fit on an edge")
+            Label("\(info.blockedEdges.count) blocked", systemImage: "xmark.circle.fill")
+                .foregroundStyle(info.blockedEdges.isEmpty ? Color.quiet : .warning)
+                .help("Exposed edges with no match in Strict mode")
+            Divider().frame(height: 16)
+            if info.forcedConflict {
+                Text("Forced moves conflict").foregroundStyle(Color.warning)
+            } else {
+                Button("Place one") { studio.placeForced(all: false) }.disabled(info.moves.isEmpty)
+                Button("Place all") { studio.placeForced(all: true) }.disabled(info.moves.isEmpty)
+                    .help("Place this round of forced tiles, then recalculate")
+            }
+            Button { studio.showAnalysis(false) } label: {
+                Image(systemName: "xmark").frame(width: 20, height: 20)
+            }.buttonStyle(.plain).help("Hide local fits")
+        }
+        .font(.system(size: 12, weight: .semibold)).controlSize(.small)
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 9)
+        .background(Color.shell, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.rule).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
+        .padding(10)
     }
 }

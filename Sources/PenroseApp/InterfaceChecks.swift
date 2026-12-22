@@ -181,6 +181,17 @@ import PenroseCore
                     studio.family == family, "Undo restores both tabletops")
         }
     } catch { require(false, "Transform failed \(error)") }
+    studio.switchTo(.rhombs)
+    studio.start(.rosette)
+    let intact = Set(studio.tiles)
+    studio.remove(0)
+    studio.showAnalysis(true)
+    require(studio.analysis?.moves.contains(where: { intact.contains($0) }) == true, "Forced repair of a single gap")
+    studio.placeForced(all: true)
+    require(intact.isSubset(of: studio.tiles), "Place all forced tiles")
+    studio.undo()
+    require(studio.tiles.count == intact.count - 1, "Undo forced round")
+    studio.showAnalysis(false)
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")

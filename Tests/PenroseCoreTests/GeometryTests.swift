@@ -6,7 +6,7 @@ import PenroseCore
 final class GeometryTests {
     private var count = 0
 
-    private func expect(_ success: Bool, test: String = #function, line: Int = #line) {
+    func expect(_ success: Bool, test: String = #function, line: Int = #line) {
         guard success else {
             fputs("GeometryTests.swift:\(line): \(test) failed\n", stderr)
             exit(1)
@@ -24,6 +24,7 @@ final class GeometryTests {
         try suite.coordinatePersistence()
         suite.vertexOnlyContact()
         suite.checksAllNeighbors()
+        suite.boundaryChecks()
         try suite.transformations()
         try suite.cartwheelFillings()
         print("Passed \(suite.count) geometry checks.")

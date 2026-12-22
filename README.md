@@ -37,6 +37,8 @@ Use the Patch menu or the **Patch tools** button. Preview original, overlay and 
 
 The preview reports conflicting completions. Applying a conversion replaces the destination board. The source remains available.
 
+**Show forced moves and dead ends** (⌘G) checks the exposed edges, including holes. A green plus indicates one strict fit and a red cross indicates none. The count deduplicates forced tiles fitting several edges. Place one tile or the current round, then review the updated choices. If forced tiles conflict, the app warns you and disables automatic placement.
+
 ## Geometry
 
 - **Strict** checks each new contact. A locally legal patch can still reach a dead end. Switching to Strict keeps existing defects visible.

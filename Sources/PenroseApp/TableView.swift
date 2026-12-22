@@ -575,6 +575,29 @@ struct CanvasHost: NSViewRepresentable {
             c.addLine(to: edge.b.point)
             c.strokePath()
         }
+        if let analysis = studio.analysis, moving == nil {
+            func badge(_ edge: PenroseCore.Edge, _ blocked: Bool) {
+                let color = blocked ? red : good
+                line(edge, color: color)
+                let p = (edge.a.point + edge.b.point) * 0.5
+                let r = min(6.6 / scale, 0.115)
+                if scale < 18 { return }
+                let disc = CGRect(x: p.x-r, y: p.y-r, width: r*2, height: r*2)
+                c.setFillColor(color.cgColor)
+                c.fillEllipse(in: disc)
+                c.setLineWidth(1.15 / scale)
+                c.setStrokeColor(NSColor.white.cgColor)
+                c.strokeEllipse(in: disc)
+                c.saveGState()
+                c.translateBy(x: p.x, y: p.y)
+                c.rotate(by: (blocked ? .pi / 4 : 0) - angle)
+                c.strokeLineSegments(between: [CGPoint(x: -r/2, y: 0), CGPoint(x: r/2, y: 0),
+                                              CGPoint(x: 0, y: -r/2), CGPoint(x: 0, y: r/2)])
+                c.restoreGState()
+            }
+            analysis.forcedEdges.forEach { badge($0, false) }
+            analysis.blockedEdges.forEach { badge($0, true) }
+        }
         if let tile = studio.selected {
             outline(tile, color: .white, width: 5)
             outline(tile, color: good, width: 3)

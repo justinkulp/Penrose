@@ -121,6 +121,9 @@ struct Workbench: View {
                     CanvasHost(studio: studio)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
+                        .overlay(alignment: .top) {
+                            if let info = studio.analysis { FitBar(studio: studio, info: info) }
+                        }
                     Color.rule.frame(height: 1)
                     footer
                 }
