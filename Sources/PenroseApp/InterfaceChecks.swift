@@ -195,6 +195,23 @@ import PenroseCore
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")
+    do {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("Patterns", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let file = root.appendingPathComponent("Rosette.json")
+        try studio.saveBoard(file)
+        studio.start(nil)
+        let children = try BoardFolder.children(root)
+        require(children.count == 2 && children[0].hasDirectoryPath, "Folder tree lists nested folders and JSON")
+        try studio.readBoard(file)
+        require(studio.tiles == state.tiles && studio.recent == [file], "Open saved board and deduplicate Recents")
+        studio.undo()
+        require(studio.tiles.isEmpty, "Undo opening a file")
+        studio.redo()
+    } catch { require(false, "Library error \(error)") }
     var invalid = state
     invalid.rhombs = [Tile(.thin), Tile(.thin)]
     let accepted = try? Workspace.read(JSONEncoder().encode(invalid))

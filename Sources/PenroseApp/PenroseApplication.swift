@@ -38,6 +38,14 @@ private struct TableCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Clear Current Board") { studio.start(nil) }.keyboardShortcut("n")
             Button("Open Boards…") { studio.open() }.keyboardShortcut("o")
+            Menu("Open Recent") {
+                ForEach(studio.recent, id: \.self) { url in
+                    Button(url.lastPathComponent) { studio.openBoard(url) }
+                }
+                Divider()
+                Button("Clear Menu") { studio.clearRecent() }
+            }.disabled(studio.recent.isEmpty)
+            Button("Browse Folder…") { studio.chooseFolder() }
             Button("Save Boards As…") { studio.save() }.keyboardShortcut("s")
         }
         CommandGroup(replacing: .undoRedo) {
@@ -60,6 +68,9 @@ private struct TableCommands: Commands {
             }
         }
         CommandGroup(after: .toolbar) {
+            Button(studio.showingBoards ? "Show Tile Palette" : "Show Boards") {
+                studio.toggleBoards()
+            }.keyboardShortcut("b")
             Button("Fit All Tiles") { studio.canvas?.fit() }.keyboardShortcut("0")
             Button("Zoom In") { studio.canvas?.zoom(by: 1.2) }.keyboardShortcut("=")
             Button("Zoom Out") { studio.canvas?.zoom(by: 1/1.2) }.keyboardShortcut("-")
@@ -115,7 +126,10 @@ struct Workbench: View {
             header
             Color.rule.frame(height: 1)
             HStack(spacing: 0) {
-                Palette(studio: studio).frame(width: 245)
+                Group {
+                    if studio.showingBoards { BoardShelf(studio: studio) }
+                    else { Palette(studio: studio) }
+                }.frame(width: 245)
                 Color.rule.frame(width: 1)
                 VStack(spacing: 0) {
                     CanvasHost(studio: studio)
@@ -132,6 +146,13 @@ struct Workbench: View {
         .foregroundStyle(Color.ink)
         .background(Color.shell)
         .tint(.pine)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first, url.isFileURL else { return false }
+            if url.hasDirectoryPath { studio.browse(url) }
+            else if url.pathExtension.lowercased() == "json" { studio.openBoard(url) }
+            else { return false }
+            return true
+        }
         .sheet(item: $studio.operation) { TransformSheet(studio: studio, operation: $0) }
         .sheet(isPresented: $studio.helpVisible) { Guide() }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
@@ -173,6 +194,7 @@ struct Workbench: View {
             .padding(3).background(Color.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
             Spacer()
             HStack(spacing: 3) {
+                IconButton("sidebar.left", "Boards or tile palette  ⌘B") { studio.toggleBoards() }
                 IconButton("folder", "Open boards  ⌘O") { studio.open() }
                 IconButton("square.and.arrow.down", "Save boards as JSON  ⌘S") { studio.save() }
                 Color.rule.frame(width: 1, height: 19).padding(.horizontal, 6)

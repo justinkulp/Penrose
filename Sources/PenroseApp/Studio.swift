@@ -91,6 +91,12 @@ struct Workspace: Codable {
     private var redoStack: [Change] = []
     private let restoreKey = "Penrose.table.v1"
     private let savesSession: Bool
+    @Published var showingBoards = false
+    @Published private(set) var recent: [URL] = []
+    @Published private(set) var folder: URL?
+    @Published var libraryRevision = 0
+    private let recentKey = "Penrose.recent"
+    private let folderKey = "Penrose.folder"
 
     var family: Family { document.family }
     var tiles: [Tile] { document.tiles }
@@ -109,6 +115,11 @@ struct Workspace: Codable {
         let kind = state.family.kinds[0]
         brush = kind
         turn = kind.initialTurn
+        if restore {
+            let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+            recent = paths.map { URL(fileURLWithPath: $0) }
+            folder = UserDefaults.standard.url(forKey: folderKey)
+        }
         changes = preferences.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
             self?.canvas?.needsDisplay = true
@@ -233,29 +244,76 @@ struct Workspace: Codable {
         commit(state, fit: true)
     }
 
+    func toggleBoards() {
+        showingBoards.toggle()
+        canvas?.resetInput()
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = folder
+        panel.prompt = "Browse"
+        if panel.runModal() == .OK, let url = panel.url { browse(url) }
+    }
+
+    func browse(_ url: URL) {
+        guard url.isFileURL else { return }
+        folder = url
+        showingBoards = true
+        if savesSession { UserDefaults.standard.set(url, forKey: folderKey) }
+    }
+
+    func clearRecent() {
+        recent = []
+        if savesSession { UserDefaults.standard.removeObject(forKey: recentKey) }
+    }
+
+    private func remember(_ url: URL) {
+        recent = [url] + recent.filter { $0 != url }.prefix(11)
+        libraryRevision += 1
+        if savesSession { UserDefaults.standard.set(recent.map(\.path), forKey: recentKey) }
+    }
+
+    func saveBoard(_ url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(document).write(to: url, options: .atomic)
+        remember(url)
+    }
+
     func save() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
+        panel.directoryURL = folder
         panel.nameFieldStringValue = "Penrose.json"
         panel.title = "Save both boards"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(document).write(to: url, options: .atomic)
+            try saveBoard(url)
         } catch { NSAlert(error: error).runModal() }
     }
 
     func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
+        panel.directoryURL = folder
         panel.title = "Open Penrose boards"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let state = try Workspace.read(Data(contentsOf: url))
-            tool = .place
-            commit(state, fit: true, file: true)
-        } catch {
+        openBoard(url)
+    }
+
+    func readBoard(_ url: URL) throws {
+        let state = try Workspace.read(Data(contentsOf: url))
+        tool = .place
+        commit(state, fit: true, file: true)
+        remember(url)
+    }
+
+    func openBoard(_ url: URL) {
+        guard url.isFileURL else { return }
+        do { try readBoard(url) } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn’t open this Penrose file"
             alert.informativeText = "Choose a Penrose JSON file containing two boards with valid, non-overlapping tiles."
