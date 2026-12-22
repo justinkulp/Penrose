@@ -5,6 +5,7 @@ struct Miniature: View {
     let tiles: [Tile]
     var angle: Double = 18
     var normalized = false
+    var style = TileStyle()
 
     var body: some View {
         Canvas { c, size in
@@ -22,7 +23,7 @@ struct Miniature: View {
                             y: size.height / 2 - factor * (p.y - box.midY))
                 })
                 path.closeSubpath()
-                c.fill(path, with: .color(Color(nsColor: TileArt.color(tiles[i].kind))))
+                c.fill(path, with: .color(Color(nsColor: style.color(tiles[i].kind))))
                 c.stroke(path, with: .color(.ink), style: StrokeStyle(lineWidth: size.width < 40 ? 1 : 1.4, lineJoin: .round))
             }
         }
@@ -113,7 +114,7 @@ struct Palette: View {
         let number = kind == studio.family.kinds.first ? "1" : "2"
         return Button { studio.choose(kind) } label: {
             VStack(spacing: 3) {
-                Miniature(tiles: [Tile(kind, turn: active ? studio.turn : kind.initialTurn)], normalized: true)
+                Miniature(tiles: [Tile(kind, turn: active ? studio.turn : kind.initialTurn)], normalized: true, style: studio.preferences.style)
                     .frame(height: 72)
                 Text(kind.title).font(.system(size: 12.5, weight: .semibold))
             }

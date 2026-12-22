@@ -1,19 +1,50 @@
 import AppKit
 import PenroseCore
 
+/// Store opaque colours as sRGB bytes, independent of the display profile.
+struct TileStyle: Equatable, Codable {
+    static let standardWidth: CGFloat = 1.45
+    var outlineWidth = standardWidth
+    var monochromeBars = false
+    private var large = 0xF9B85B
+    private var small = 0x52B6B0
+
+    func color(_ kind: Kind) -> NSColor {
+        TileArt.rgb(kind == .thick || kind == .kite ? large : small)
+    }
+
+    mutating func setColor(_ value: NSColor, for kind: Kind) {
+        guard let c = value.usingColorSpace(.sRGB) else { return }
+        func byte(_ component: CGFloat) -> Int {
+            Int((max(0, min(1, component)) * 255).rounded())
+        }
+        let rgb = (byte(c.redComponent) << 16) | (byte(c.greenComponent) << 8) | byte(c.blueComponent)
+        if kind == .thick || kind == .kite { large = rgb } else { small = rgb }
+    }
+
+    fileprivate func fillColor(_ kind: Kind, bars: Bool) -> NSColor {
+        let base = color(kind)
+        guard bars else { return base }
+        // Retain the original pale palette and give custom fills the same
+        // contrast treatment so all five line families remain legible.
+        if base == TileStyle().color(kind) {
+            return TileArt.rgb(kind == .thick || kind == .kite ? 0xFDE6C4 : 0xC1E5DF)
+        }
+        return base.blended(withFraction: 0.64, of: .white) ?? base
+    }
+}
+
 /// The context maps the mathematical plane (y up) to the viewport.
 /// Distances on a tile are in edge units. Pen widths are in screen points.
 enum TileArt {
-    private static func rgb(_ hex: Int) -> NSColor {
-        NSColor(srgbRed: CGFloat(hex >> 16) / 255,
+    fileprivate static func rgb(_ hex: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
                 green: CGFloat((hex >> 8) & 255) / 255,
                 blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
     private static let ink = rgb(0x203847).cgColor
     private static let paper = rgb(0xF9F8F4).cgColor
-    private static let tileColors = [rgb(0xF9B85B), rgb(0x52B6B0)]
-    private static let paleFills = [rgb(0xFDE6C4), rgb(0xC1E5DF)]
     private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4].map(rgb)
     private static let phi = (1 + CGFloat(5).squareRoot()) / 2
 
@@ -21,10 +52,11 @@ enum TileArt {
         (kind == .thick || kind == .kite) ? 0 : 1
     }
 
-    static func color(_ kind: Kind) -> NSColor { tileColors[index(kind)] }
+    static func color(_ kind: Kind) -> NSColor { TileStyle().color(kind) }
 
     static func draw(_ tiles: [Tile], in context: CGContext, scale: CGFloat,
-                     marks: Bool, bars: Bool, fill: Bool = true) {
+                     marks: Bool, bars: Bool, fill: Bool = true,
+                     style: TileStyle = TileStyle()) {
         guard scale > 0, !tiles.isEmpty else { return }
         context.saveGState()
         defer { context.restoreGState() }
@@ -34,7 +66,7 @@ enum TileArt {
         let lines = lineColors.map { _ in CGMutablePath() }
         let arrows = CGMutablePath(), dots = CGMutablePath(), rings = CGMutablePath()
         let radius = min(4.1 / scale, 0.052)
-        let width = min(1.45 / scale, 0.024)
+        let width = min(TileStyle.standardWidth / scale, 0.024)
 
         for tile in tiles {
             let polygon = CGMutablePath()
@@ -69,7 +101,7 @@ enum TileArt {
         // Each layer is painted once across the whole patch. This avoids darker
         // shared edges and lets the transverse dart bar bridge the notch.
         if fill {
-            let palette = bars ? paleFills : tileColors
+            let palette = [Kind.thick, .thin].map { style.fillColor($0, bars: bars) }
             for i in fills.indices {
                 context.setFillColor(palette[i].cgColor)
                 context.addPath(fills[i])
@@ -79,7 +111,7 @@ enum TileArt {
 
         context.setLineJoin(.miter)
         context.setLineCap(.round)
-        context.setLineWidth(width)
+        context.setLineWidth(width * style.outlineWidth / TileStyle.standardWidth)
         context.setStrokeColor(ink)
         context.addPath(outline)
         context.strokePath()
@@ -87,7 +119,7 @@ enum TileArt {
         if bars {
             context.setLineWidth(width * 1.15)
             for i in lines.indices {
-                context.setStrokeColor(lineColors[i].cgColor)
+                context.setStrokeColor(style.monochromeBars ? NSColor.black.cgColor : lineColors[i].cgColor)
                 context.addPath(lines[i])
                 context.strokePath()
             }

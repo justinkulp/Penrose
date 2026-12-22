@@ -3,11 +3,12 @@ import PenroseCore
 
 struct Inspector: View {
     let tile: Tile
+    let style: TileStyle
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             HStack(spacing: 16) {
-                Miniature(tiles: [tile], normalized: true).frame(width: 74, height: 74)
+                Miniature(tiles: [tile], normalized: true, style: style).frame(width: 74, height: 74)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(tile.kind.title + (tile.kind.family == .rhombs ? " rhomb" : ""))
                         .font(.title2.bold())
@@ -57,7 +58,7 @@ struct Guide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Using the tabletop").font(.title2.bold())
-            Text("Pick a tile, then click to place it. Hover over an open edge to preview a fit. Scroll or press Tab to cycle through the available fits. Hold Option for free placement.")
+            Text("Pick a tile, then click to place it. Hover over an open edge to preview a fit. Press Tab to cycle fits. Scroll cycling is optional in Settings (⌘,). Hold Option for free placement.")
             Text("Drag a tile to move it. Click to select it, then rotate or delete it. Right-click to inspect exact coordinates. Dragging a tile off the board cancels the move.")
             Divider()
             Text("Matching rules").font(.headline)

@@ -198,20 +198,21 @@ struct CanvasHost: NSViewRepresentable {
             status("No tile fits this edge", error: true)
             return
         }
+        let cycleKeys = studio.preferences.scrollToCycle ? "Scroll or Tab" : "Tab"
         verdict = table.check(tile)
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
-            status(allowed ? "Mismatched marks  ·  Click to place  ·  Scroll or Tab" : "Marks must agree in Strict mode", error: true)
+            status(allowed ? "Mismatched marks  ·  Click to place  ·  \(cycleKeys)" : "Marks must agree in Strict mode", error: true)
         } else if proposal.edge != nil {
             let n = proposal.choices.count
             if n == 1 {
                 status("\(tile.kind.title)  ·  Only local fit")
             } else if studio.document.strict {
                 let names = proposal.choices.map { $0.kind.title }.joined(separator: " or ")
-                status("\(names)  ·  Scroll or Tab to switch")
+                status("\(names)  ·  \(cycleKeys) to switch")
             } else {
-                status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  Scroll or Tab to cycle")
+                status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  \(cycleKeys) to cycle")
             }
         } else if studio.selected != nil && moving == nil {
             status("R rotates selected tile  ·  Esc clears selection")
@@ -383,7 +384,7 @@ struct CanvasHost: NSViewRepresentable {
         guard delta != .zero, !phase.contains(.cancelled) else { return }
 
         if case .undecided = scrollTarget {
-            if momentum.isEmpty, studio.tool == .place, press == nil, !space,
+            if studio.preferences.scrollToCycle, momentum.isEmpty, studio.tool == .place, press == nil, !space,
                flags.intersection([.command, .option]).isEmpty,
                abs(delta.y) >= abs(delta.x), let edge = preview?.edge,
                let pointer, length(point - pointer) < 4,
@@ -520,7 +521,7 @@ struct CanvasHost: NSViewRepresentable {
             let rect = CGRect(x: start, y: y + 3, width: widths[i], height: 24)
             let highlighted = verdict == .legal && (i == proposal.index || labels.count == 1)
             if highlighted, let tile = proposal.tile {
-                TileArt.color(tile.kind).setFill()
+                studio.preferences.style.color(tile.kind).setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
             }
             (label as NSString).draw(at: CGPoint(x: start + 9, y: y + 7.5),
@@ -537,9 +538,11 @@ struct CanvasHost: NSViewRepresentable {
         let anchor = viewPoint(.zero)
         let grid: CGFloat = 24
         c.setFillColor(NSColor(srgbRed: 0.38, green: 0.40, blue: 0.39, alpha: 0.19).cgColor)
-        for x in stride(from: anchor.x.truncatingRemainder(dividingBy: grid), through: bounds.width, by: grid) {
-            for y in stride(from: anchor.y.truncatingRemainder(dividingBy: grid), through: bounds.height, by: grid) {
-                c.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+        if studio.preferences.dots {
+            for x in stride(from: anchor.x.truncatingRemainder(dividingBy: grid), through: bounds.width, by: grid) {
+                for y in stride(from: anchor.y.truncatingRemainder(dividingBy: grid), through: bounds.height, by: grid) {
+                    c.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+                }
             }
         }
         c.saveGState()
@@ -554,7 +557,7 @@ struct CanvasHost: NSViewRepresentable {
         c.rotate(by: angle)
         let visible = moving?.rest ?? studio.tiles
         let flags = studio.document
-        TileArt.draw(visible, in: c, scale: scale, marks: flags.marks, bars: flags.bars)
+        TileArt.draw(visible, in: c, scale: scale, marks: flags.marks, bars: flags.bars, style: studio.preferences.style)
         let red = NSColor(srgbRed: 0.84, green: 0.17, blue: 0.20, alpha: 1)
         let good = NSColor(srgbRed: 0.00, green: 0.38, blue: 0.37, alpha: 1)
         c.setLineJoin(.round)
@@ -584,7 +587,7 @@ struct CanvasHost: NSViewRepresentable {
                 c.saveGState()
                 c.setAlpha(allowed ? 0.56 : 0.26)
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars)
+                TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars, style: studio.preferences.style)
                 c.endTransparencyLayer()
                 c.restoreGState()
                 c.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])

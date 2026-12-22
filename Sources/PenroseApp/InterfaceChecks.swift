@@ -77,6 +77,12 @@ import PenroseCore
             canvas.scroll(at: mid, delta: CGPoint(x: 0, y: dy), precise: precise,
                           phase: phase, momentum: momentum, flags: flags, time: time)
         }
+        studio.preferences.scrollToCycle = false
+        scroll(-1, 0.1)
+        require(canvas.scale < originalScale, "Disabled cycling preserves wheel zoom on an edge")
+        canvas.zoom(by: originalScale / canvas.scale, around: mid)
+        studio.preferences.scrollToCycle = true
+        canvas.mouseMoved(with: event(.mouseMoved, mid))
         scroll(-3, 1)
         require(canvas.preview?.index == 1, "One wheel event chooses one alternative")
         scroll(1, 1.1)
@@ -87,8 +93,8 @@ import PenroseCore
         scroll(-50, 2.03, precise: true, phase: .changed)
         scroll(0, 2.05, precise: true, phase: .ended)
         scroll(-100, 2.2, precise: true, momentum: .began)
-        require(canvas.preview?.index == 1 && canvas.scale == originalScale &&
-                canvas.world(mid) == originalCenter, "Trackpad cycles once, no drift from momentum")
+        require(canvas.preview?.index == 1 && abs(canvas.scale - originalScale) < 1e-8 &&
+                length(canvas.world(mid) - originalCenter) < 1e-8, "Trackpad cycles once, no drift from momentum")
         let chosen = canvas.preview?.tile
         click(mid)
         require(studio.tiles.count == 2 && studio.tiles.last == chosen, "Cycle and attach")

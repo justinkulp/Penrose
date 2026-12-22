@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import PenroseCore
@@ -65,6 +66,8 @@ struct Workspace: Codable {
     @Published var inspection: Tile?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    let preferences: Preferences
+    private var changes: AnyCancellable?
     weak var canvas: TableView?
     private(set) var patch: Patch
     private struct Change {
@@ -85,6 +88,7 @@ struct Workspace: Codable {
     }
 
     init(restore: Bool = true) {
+        preferences = Preferences(restore: restore)
         savesSession = restore
         let saved = restore ? UserDefaults.standard.data(forKey: restoreKey) : nil
         let state = (try? saved.map(Workspace.read)) ?? Workspace()
@@ -93,6 +97,10 @@ struct Workspace: Codable {
         let kind = state.family.kinds[0]
         brush = kind
         turn = kind.initialTurn
+        changes = preferences.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.canvas?.needsDisplay = true
+        }
     }
 
     private func persist() {

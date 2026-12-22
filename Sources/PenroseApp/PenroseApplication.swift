@@ -25,6 +25,10 @@ import PenroseCore
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 740)
         .commands { TableCommands(studio: studio) }
+        Settings {
+            PreferencePane(preferences: studio.preferences)
+                .preferredColorScheme(.light).tint(.pine)
+        }
     }
 }
 
@@ -126,7 +130,7 @@ struct Workbench: View {
         .tint(.pine)
         .sheet(isPresented: $studio.helpVisible) { Guide() }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
-            if let tile = studio.inspection { Inspector(tile: tile) }
+            if let tile = studio.inspection { Inspector(tile: tile, style: studio.preferences.style) }
         }
     }
 
@@ -167,6 +171,11 @@ struct Workbench: View {
                 IconButton("folder", "Open boards  ⌘O") { studio.open() }
                 IconButton("square.and.arrow.down", "Save boards as JSON  ⌘S") { studio.save() }
                 Color.rule.frame(width: 1, height: 19).padding(.horizontal, 6)
+                SettingsLink {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 31, height: 30).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Settings  ⌘,").accessibilityLabel("Settings")
                 IconButton("questionmark.circle", "Help & shortcuts  ⌘/") { studio.helpVisible = true }
             }.padding(.trailing, 15)
         }.frame(height: 59)

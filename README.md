@@ -23,6 +23,8 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | Save a JSON copy or open one | ⌘S and ⌘O |
 | Help | ⌘/ |
 
+Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile colors and outlines, hide the dot grid, or use monochrome Ammann lines. These preferences stay on this Mac.
+
 Both boards and marking settings restore on this Mac. Opening a file replaces both boards and can be undone. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
 
 ## Geometry
