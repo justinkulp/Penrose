@@ -164,6 +164,23 @@ import PenroseCore
     let mid = canvas.viewPoint((left.edges[2].a.point + left.edges[2].b.point) * 0.5)
     click(mid)
     require(studio.tiles.last == below && studio.patch.mismatchedEdges.isEmpty, "Both seams agree")
+    do {
+        for family in Family.allCases {
+            studio.switchTo(family)
+            studio.start(Example.choices(family)[0])
+            let original = studio.document
+            let enlarged = try PatchOperation.inflate.result(studio.tiles)
+            studio.acceptTransform(enlarged)
+            require(studio.family == family && enlarged.count > original.tiles.count, "Inflate \(family.title)")
+            studio.undo()
+            let convert: PatchOperation = family == .rhombs ? .convert : .scaled
+            studio.acceptTransform(try convert.result(studio.tiles))
+            require(studio.family != family && !studio.tiles.isEmpty, "Convert \(family.title)")
+            studio.undo()
+            require(studio.document.kites == original.kites && studio.document.rhombs == original.rhombs &&
+                    studio.family == family, "Undo restores both tabletops")
+        }
+    } catch { require(false, "Transform failed \(error)") }
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")

@@ -60,14 +60,26 @@ struct PreferencePane: View {
 
     private var appearance: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ColorPicker("Thick rhombs and kites", selection: palette(.thick), supportsOpacity: false)
-            ColorPicker("Thin rhombs and darts", selection: palette(.thin), supportsOpacity: false)
-            HStack(spacing: 12) {
-                Slider(value: $preferences.style.outlineWidth, in: 0.5...3, step: 0.05) {
-                    Text("Outline width")
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
+                GridRow {
+                    Text("Thick rhombs and kites")
+                    ColorPicker("Thick rhombs and kites", selection: palette(.thick), supportsOpacity: false)
+                        .labelsHidden()
                 }
-                Text("\(preferences.style.outlineWidth, specifier: "%.2f") pt")
-                    .monospacedDigit().foregroundStyle(Color.quiet).frame(width: 54, alignment: .trailing)
+                GridRow {
+                    Text("Thin rhombs and darts")
+                    ColorPicker("Thin rhombs and darts", selection: palette(.thin), supportsOpacity: false)
+                        .labelsHidden()
+                }
+                GridRow {
+                    Text("Outline width")
+                    HStack(spacing: 8) {
+                        Slider(value: $preferences.style.outlineWidth, in: 0.5...3, step: 0.05)
+                            .accessibilityLabel("Outline width")
+                        Text("\(preferences.style.outlineWidth, specifier: "%.2f") pt")
+                            .monospacedDigit().foregroundStyle(Color.quiet)
+                    }
+                }
             }
             Divider()
             Toggle("Show dot grid", isOn: $preferences.dots)

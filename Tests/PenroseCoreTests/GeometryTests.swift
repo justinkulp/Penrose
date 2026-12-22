@@ -24,7 +24,8 @@ final class GeometryTests {
         try suite.coordinatePersistence()
         suite.vertexOnlyContact()
         suite.checksAllNeighbors()
-        suite.cartwheelFillings()
+        try suite.transformations()
+        try suite.cartwheelFillings()
         print("Passed \(suite.count) geometry checks.")
     }
 
@@ -172,7 +173,7 @@ final class GeometryTests {
 
     // Both witnesses for ++-++--+-- were computed by an independent disk search.
     // Remove each tile and recover it via every neighboring interior edge.
-    func cartwheelFillings() {
+    func cartwheelFillings() throws {
         let a = Vertex(-1, 0, 0, 0), b = Vertex(0, 0, 1, 0), c = Vertex(1, -1, 1, -1)
         let rhombs = [
             Tile(.thick, at: a, turn: 7), Tile(.thin, at: a, turn: 3),
@@ -207,5 +208,141 @@ final class GeometryTests {
                 }
             }
         }
+
+        let enlarged = try image(.convert, of: rhombs)
+        expect(Set(kites).isSubset(of: Set(enlarged)))
+        expect(enlarged.count == 20)
+        let recovered = try image(.convert, of: enlarged, covers: false)
+        expect(Set(rhombs).isSubset(of: Set(recovered)))
+        for source in [rhombs, kites] {
+            let expanded = try image(.inflate, of: source)
+            expect(expanded.count == 40)
+            let reversed = try TilingTransform.inflate.apply(to: source.reversed())
+            expect(Set(expanded) == Set(reversed))
+        }
+    }
+
+    func transformations() throws {
+        let unit = Vertex.unit
+        for i in 0..<10 {
+            let v = unit(i)
+            expect(v.timesPhi == unit(i - 1) + unit(i + 1))
+            expect(v.overPhi == unit(i - 2) + unit(i + 2))
+        }
+        let shift = Vertex(2, -3, 4, 5)
+        for v in [shift, Vertex(-8_000_000_033, 0, 9_000_000_000, 42)] {
+            expect(v.timesPhi.overPhi == v)
+            expect(v.overPhi.timesPhi == v)
+            expect(v.timesPhi.timesPhi == v.timesPhi + v)
+        }
+
+        // Independently rotated using ζ⁴ = −1 + ζ − ζ² + ζ³.
+        func rotate(_ v: Vertex) -> Vertex {
+            let x = v.coefficients
+            return Vertex(-x[3], x[0] + x[3], x[1] - x[3], x[2] + x[3])
+        }
+        let counts: [(Kind, Kind, Int, Int)] = [
+            (.thick, .thick, 5, 2), (.thin, .thick, 4, 2),
+            (.kite, .kite, 4, 2), (.dart, .kite, 3, 2)
+        ]
+        for (kind, larger, largeCount, smallCount) in counts {
+            let seed = [Tile(kind)]
+            let expanded = try image(.inflate, of: seed)
+            expect(expanded.count == largeCount + smallCount)
+            expect(expanded.filter { $0.kind == larger }.count == largeCount)
+            let converted = kind == .kite ? [] : try image(.convert, of: seed)
+            switch kind {
+            case .thick:
+                let tail = unit(0) + unit(2)
+                expect(Set(converted) == [Tile(.dart), Tile(.kite, at: tail, turn: 4),
+                                          Tile(.kite, at: tail, turn: 6)])
+            case .thin:
+                expect(Set(converted) == [Tile(.kite, at: unit(0), turn: 3),
+                                          Tile(.kite, at: unit(4), turn: 9)])
+                let recovered = try image(.convert, of: converted, covers: false)
+                expect(recovered == seed)
+            case .dart:
+                expect(converted == [Tile(.thick)])
+            case .kite:
+                // A11 inverse cannot resolve an isolated kite or a Sun.
+                let sun = (0..<5).map { Tile(.kite, turn: $0 * 2) }
+                expect((try? TilingTransform.convert.apply(to: sun)) == nil)
+            }
+            for (op, base, offset) in [(TilingTransform.convert, converted, shift),
+                                       (.inflate, expanded, shift.timesPhi)] {
+                var rotated = base
+                for t in 0..<10 {
+                    let original = [Tile(kind, at: shift, turn: t)]
+                    if base.isEmpty {
+                        expect((try? op.apply(to: original)) == nil)
+                        continue
+                    }
+                    let actual = try op.apply(to: original)
+                    expect(Set(actual) == Set(rotated.map { $0.translated(by: offset) }))
+                    rotated = rotated.map { Tile($0.kind, at: rotate($0.origin), turn: $0.turn + 1) }
+                }
+            }
+        }
+
+        // Strictly legal fragments can still collide when their exposed
+        // halves are completed. Neither operation should return a partial tiling.
+        let close = [Tile(.thin), Tile(.thin, at: unit(1))]
+        let joined = [Tile(.thin), Tile(.thin, at: Vertex(1, 0, 0, 1), turn: 4)]
+        for pair in [close, joined] { expect(Patch([pair[0]]).check(pair[1]) == .legal) }
+        expect(Patch(joined).boundary.count == 6)
+        for op in [TilingTransform.convert, .inflate] {
+            for invalid in [[], close, joined, [Tile(.thick), Tile(.thick, at: unit(0), turn: 5)],
+                            [Tile(.kite), Tile(.dart, turn: 4)], [Tile(.kite), Tile(.thin)]] {
+                expect((try? op.apply(to: invalid)) == nil)
+            }
+        }
+    }
+
+    // Triangle clipping checks coverage independently of the substitution.
+    // Large output area alone would miss gaps offset by a completed rim.
+    private typealias Point = SIMD2<Double>
+    private func image(_ operation: TilingTransform, of tiles: [Tile], covers: Bool = true) throws -> [Tile] {
+        let result = try operation.apply(to: tiles)
+        let inflate = operation == .inflate
+        let scale = inflate ? (1 + sqrt(5.0)) / 2 : 1.0
+        for (i, tile) in result.enumerated() {
+            expect((tile.kind.family == tiles[0].kind.family) == inflate)
+            expect(Patch(Array(result.prefix(i))).check(tile) == .legal)
+        }
+        guard covers else { return result } // A11 inverse omits ambiguous boundary halves.
+        func triangles(_ tile: Tile, _ factor: Double) -> [[Point]] {
+            let v = tile.vertices.map { Point($0.point.x, $0.point.y) * factor }
+            return [[v[0], v[1], v[2]], [v[0], v[2], v[3]]]
+        }
+        func cross(_ a: Point, _ b: Point) -> Double { a.x * b.y - a.y * b.x }
+        func area(_ p: [Point]) -> Double {
+            guard p.count >= 3 else { return 0 }
+            return (1..<(p.count - 1)).reduce(0) {
+                $0 + cross(p[$1] - p[0], p[$1 + 1] - p[0]) / 2
+            }
+        }
+        func intersection(_ a: [Point], _ b: [Point]) -> Double {
+            var polygon = a
+            for i in 0..<3 {
+                guard let last = polygon.last else { return 0 }
+                let side = b[(i + 1) % 3] - b[i]
+                var clipped: [Point] = []
+                var p = last
+                for q in polygon {
+                    let x = cross(side, p - b[i]), y = cross(side, q - b[i])
+                    if (x < 0) != (y < 0) { clipped.append(p + (q - p) * (x / (x - y))) }
+                    if y >= 0 { clipped.append(q) }
+                    p = q
+                }
+                polygon = clipped
+            }
+            return area(polygon)
+        }
+        let cover = result.flatMap { triangles($0, 1) }
+        for part in tiles.flatMap({ triangles($0, scale) }) {
+            let sum = cover.reduce(0) { $0 + intersection(part, $1) }
+            expect(abs(area(part) - sum) < 1e-9)
+        }
+        return result
     }
 }

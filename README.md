@@ -27,6 +27,16 @@ Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile co
 
 Both boards and marking settings restore on this Mac. Opening a file replaces both boards and can be undone. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
 
+## Patch tools
+
+Use the Patch menu or the **Patch tools** button. Preview original, overlay and result before committing. Undo restores both boards.
+
+- **Inflate by φ** enlarges the patch and subdivides it into unit tiles of the same family. The dashed overlay traces the original edges after scaling. Completing boundary tiles can extend the result beyond this outline.
+- **Convert** maps rhombs to kites and darts at unit scale. Each thick rhomb yields a dart. Each single arrow becomes a kite axis. The inverse recovers a thick rhomb from each dart and a thin rhomb from each short side shared by two kites. It omits ambiguous unpaired half-kites on the rim.
+- **Convert to rhombs (×φ)** scales P2 first. Each long side becomes a thick rhomb diagonal, and each kite adds a thin rhomb. This works even on an isolated kite.
+
+The preview reports conflicting completions. Applying a conversion replaces the destination board. The source remains available.
+
 ## Geometry
 
 - **Strict** checks each new contact. A locally legal patch can still reach a dead end. Switching to Strict keeps existing defects visible.

@@ -94,13 +94,23 @@ struct Palette: View {
                 flag(doc.family == .rhombs ? "Edge arrows" : "Vertex marks", flag: \.marks, key: "M")
                 flag("Ammann lines", flag: \.bars, key: "A")
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 10)
+            Menu {
+                PatchActions(studio: studio)
+            } label: {
+                Label("Patch tools", systemImage: "square.on.square.dashed")
+                    .font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .menuStyle(.borderlessButton)
+            .padding(.horizontal, 11).frame(height: 33)
+            .background(Color.mist, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.bottom, 16)
             summary
         }
         .padding(.horizontal, 19).padding(.vertical, 20)
     }
 
-    private var rule: some View { Color.rule.frame(height: 1).padding(.vertical, 17) }
+    private var rule: some View { Color.rule.frame(height: 1).padding(.vertical, 15) }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 11) {

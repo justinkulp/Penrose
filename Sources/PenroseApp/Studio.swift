@@ -63,6 +63,7 @@ struct Workspace: Codable {
     @Published var hintIsError = false
     @Published var zoom = 100
     @Published var helpVisible = false
+    @Published var operation: PatchOperation?
     @Published var inspection: Tile?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -209,6 +210,15 @@ struct Workspace: Codable {
         var updated = tiles
         updated.remove(at: i)
         edit(updated)
+    }
+
+    func acceptTransform(_ output: [Tile]) {
+        guard let kind = output.first?.kind else { return }
+        var state = document
+        state.family = kind.family
+        state.tiles = output
+        tool = .place
+        commit(state, fit: true)
     }
 
     func save() {

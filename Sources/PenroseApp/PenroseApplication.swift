@@ -44,6 +44,7 @@ private struct TableCommands: Commands {
             Button("Undo") { studio.undo() }.keyboardShortcut("z").disabled(!studio.canUndo)
             Button("Redo") { studio.redo() }.keyboardShortcut("z", modifiers: [.command,.shift]).disabled(!studio.canRedo)
         }
+        CommandMenu("Patch") { PatchActions(studio: studio) }
         CommandMenu("Tiles") {
             ForEach(studio.family.kinds, id: \.self) { kind in
                 Button("Choose \(kind.title)") { studio.choose(kind) }
@@ -128,6 +129,7 @@ struct Workbench: View {
         .foregroundStyle(Color.ink)
         .background(Color.shell)
         .tint(.pine)
+        .sheet(item: $studio.operation) { TransformSheet(studio: studio, operation: $0) }
         .sheet(isPresented: $studio.helpVisible) { Guide() }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
             if let tile = studio.inspection { Inspector(tile: tile, style: studio.preferences.style) }
