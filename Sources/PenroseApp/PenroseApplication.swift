@@ -1,0 +1,204 @@
+import SwiftUI
+import PenroseCore
+
+@main struct PenroseApplication: App {
+    @StateObject private var studio = Studio(restore: !CommandLine.arguments.contains("--check-ui"))
+
+    var body: some Scene {
+        Window("Penrose", id: "table") {
+            Workbench(studio: studio)
+                .frame(minWidth: 860, minHeight: 622)
+                .ignoresSafeArea()
+                .preferredColorScheme(.light)
+                .onAppear {
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate(ignoringOtherApps: true)
+                    #if DEBUG
+                    if CommandLine.arguments.contains("--check-ui") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                            checkInterface(studio)
+                        }
+                    }
+                    #endif
+                }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1080, height: 740)
+        .commands { TableCommands(studio: studio) }
+    }
+}
+
+private struct TableCommands: Commands {
+    @ObservedObject var studio: Studio
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Clear Current Board") { studio.start(nil) }.keyboardShortcut("n")
+            Button("Open Boards…") { studio.open() }.keyboardShortcut("o")
+            Button("Save Boards As…") { studio.save() }.keyboardShortcut("s")
+        }
+        CommandGroup(replacing: .undoRedo) {
+            Button("Undo") { studio.undo() }.keyboardShortcut("z").disabled(!studio.canUndo)
+            Button("Redo") { studio.redo() }.keyboardShortcut("z", modifiers: [.command,.shift]).disabled(!studio.canRedo)
+        }
+        CommandMenu("Tiles") {
+            ForEach(studio.family.kinds, id: \.self) { kind in
+                Button("Choose \(kind.title)") { studio.choose(kind) }
+            }
+            Divider()
+            Button("Rotate Left 36°") { studio.rotate(1) }.keyboardShortcut("[")
+            Button("Rotate Right 36°") { studio.rotate(-1) }.keyboardShortcut("]")
+            Button("Remove Tile") { studio.remove(studio.selection) }.disabled(studio.selected == nil)
+            Button("Inspect Tile…") { studio.inspection = studio.selected }.disabled(studio.selected == nil)
+            Divider()
+            ForEach(Example.choices(studio.family), id: \.self) { example in
+                Button("Load \(example.rawValue)") { studio.start(example) }
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            Button("Fit All Tiles") { studio.canvas?.fit() }.keyboardShortcut("0")
+            Button("Zoom In") { studio.canvas?.zoom(by: 1.2) }.keyboardShortcut("=")
+            Button("Zoom Out") { studio.canvas?.zoom(by: 1/1.2) }.keyboardShortcut("-")
+        }
+        CommandGroup(replacing: .help) {
+            Button("Penrose Help") { studio.helpVisible = true }.keyboardShortcut("/")
+        }
+    }
+}
+
+extension Color {
+    static let ink = Color(red: 0.09, green: 0.19, blue: 0.23)
+    static let pine = Color(red: 0.02, green: 0.40, blue: 0.38)
+    static let mist = Color(red: 0.90, green: 0.95, blue: 0.94)
+    static let quiet = Color(red: 0.35, green: 0.40, blue: 0.42)
+    static let rule = Color.ink.opacity(0.13)
+    static let shell = Color(red: 0.997, green: 0.995, blue: 0.984)
+    static let warning = Color(red: 0.71, green: 0.17, blue: 0.12)
+}
+
+struct IconButton: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+    @State private var over = false
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ icon: String, _ label: String, action: @escaping () -> Void) {
+        self.icon = icon
+        self.label = label
+        self.action = action
+    }
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 31, height: 30)
+                .background(over && enabled ? Color.ink.opacity(0.065) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over = $0 }
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+struct Workbench: View {
+    @ObservedObject var studio: Studio
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Color.rule.frame(height: 1)
+            HStack(spacing: 0) {
+                Palette(studio: studio).frame(width: 245)
+                Color.rule.frame(width: 1)
+                VStack(spacing: 0) {
+                    CanvasHost(studio: studio)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                    Color.rule.frame(height: 1)
+                    footer
+                }
+            }
+        }
+        .foregroundStyle(Color.ink)
+        .background(Color.shell)
+        .tint(.pine)
+        .sheet(isPresented: $studio.helpVisible) { Guide() }
+        .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
+            if let tile = studio.inspection { Inspector(tile: tile) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Miniature(tiles: Example.decagon.tiles(.rhombs), angle: 18)
+                    .frame(width: 32, height: 32)
+                Text("Penrose").font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .tracking(-0.4)
+            }
+            .padding(.leading, 87)
+            .frame(width: 245, alignment: .leading)
+            HStack(spacing: 3) {
+                IconButton("arrow.uturn.backward", "Undo  ⌘Z") { studio.undo() }.disabled(!studio.canUndo)
+                IconButton("arrow.uturn.forward", "Redo  ⇧⌘Z") { studio.redo() }.disabled(!studio.canRedo)
+            }
+            .padding(.leading, 14)
+            Spacer()
+            HStack(spacing: 3) {
+                ForEach(Tool.allCases, id: \.self) { tool in
+                    let active = studio.tool == tool
+                    Button { studio.use(tool) } label: {
+                        Label(tool.rawValue, systemImage: tool.icon)
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 13).frame(height: 31)
+                            .foregroundStyle(active ? .white : Color.quiet)
+                            .background(active ? Color.pine : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tool == .place ? "Place tiles  P" : tool == .erase ? "Erase tiles  E" : "Pan  H")
+                }
+            }
+            .padding(3).background(Color.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+            Spacer()
+            HStack(spacing: 3) {
+                IconButton("folder", "Open boards  ⌘O") { studio.open() }
+                IconButton("square.and.arrow.down", "Save boards as JSON  ⌘S") { studio.save() }
+                Color.rule.frame(width: 1, height: 19).padding(.horizontal, 6)
+                IconButton("questionmark.circle", "Help & shortcuts  ⌘/") { studio.helpVisible = true }
+            }.padding(.trailing, 15)
+        }.frame(height: 59)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 3) {
+            Image(systemName: studio.hintIsError ? "exclamationmark.triangle" : "cursorarrow")
+                .frame(width: 22)
+            Text(studio.hint.isEmpty ? prompt : studio.hint)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
+            HStack(spacing: 0) {
+                IconButton("minus", "Zoom out  −") { studio.canvas?.zoom(by: 1/1.2) }
+                Button("\(studio.zoom)%") { studio.canvas?.zoom(by: 100 / (studio.canvas?.scale ?? 100)) }
+                    .buttonStyle(.plain).monospacedDigit().frame(width: 47).help("Actual size")
+                IconButton("plus", "Zoom in  +") { studio.canvas?.zoom(by: 1.2) }
+                Color.rule.frame(width: 1, height: 17).padding(.horizontal, 6)
+                IconButton("viewfinder", "Fit all tiles  F") { studio.canvas?.fit() }
+            }.foregroundStyle(Color.ink)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(studio.hintIsError ? Color.warning : Color.quiet)
+        .padding(.horizontal, 13).frame(height: 43)
+    }
+
+    private var prompt: String {
+        if studio.selected != nil { return "R to rotate  ·  Delete to remove  ·  I to inspect" }
+        switch studio.tool {
+        case .erase: return "Click a tile to remove it"
+        case .pan: return "Drag to pan  ·  Pinch or scroll to zoom"
+        case .place: return studio.tiles.isEmpty ? "Click anywhere to place a tile" : "Hover over an edge to see what fits"
+        }
+    }
+}

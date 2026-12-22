@@ -1,0 +1,235 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import PenroseCore
+
+enum Tool: String, CaseIterable {
+    case place = "Place", erase = "Erase", pan = "Pan"
+    var icon: String {
+        switch self {
+        case .place: return "plus.diamond"
+        case .erase: return "eraser"
+        case .pan: return "hand.raised"
+        }
+    }
+}
+
+// Both tabletops travel together, independently of the viewport.
+struct Workspace: Codable {
+    var version = 1
+    var family: Family = .rhombs
+    var rhombs = Example.rosette.tiles(.rhombs)
+    var kites = Example.sun.tiles(.kites)
+    var strict = true
+    var marks = true
+    var bars = false
+
+    var tiles: [Tile] {
+        get { family == .rhombs ? rhombs : kites }
+        set {
+            if family == .rhombs { rhombs = newValue } else { kites = newValue }
+        }
+    }
+
+    static func read(_ data: Data) throws -> Workspace {
+        let doc = try JSONDecoder().decode(Workspace.self, from: data)
+        guard doc.version == 1 else { throw CocoaError(.fileReadUnknown) }
+        for family in Family.allCases {
+            let list = family == .rhombs ? doc.rhombs : doc.kites
+            var nearby = [SIMD2<Int>: [Tile]]()
+            for tile in list {
+                guard tile.kind.family == family else { throw CocoaError(.fileReadCorruptFile) }
+                let cell = SIMD2(Int(floor(tile.center.x / 3)), Int(floor(tile.center.y / 3)))
+                var candidates: [Tile] = []
+                for i in -1...1 {
+                    for j in -1...1 { candidates += nearby[cell &+ SIMD2(i, j)] ?? [] }
+                }
+                guard Patch(candidates).check(tile) != .blocked else { throw CocoaError(.fileReadCorruptFile) }
+                nearby[cell, default: []].append(tile)
+            }
+        }
+        return doc
+    }
+}
+
+@MainActor final class Studio: ObservableObject {
+    @Published private(set) var document: Workspace
+    @Published private(set) var brush: Kind
+    @Published private(set) var turn: Int
+    @Published var tool: Tool = .place
+    @Published var selection: Int?
+    @Published var hint = ""
+    @Published var hintIsError = false
+    @Published var zoom = 100
+    @Published var helpVisible = false
+    @Published var inspection: Tile?
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+    weak var canvas: TableView?
+    private(set) var patch: Patch
+    private struct Change {
+        let state: Workspace
+        let fit: Bool
+        let file: Bool
+    }
+    private var undoStack: [Change] = []
+    private var redoStack: [Change] = []
+    private let restoreKey = "Penrose.table.v1"
+    private let savesSession: Bool
+
+    var family: Family { document.family }
+    var tiles: [Tile] { document.tiles }
+    var selected: Tile? {
+        guard let i = selection, tiles.indices.contains(i) else { return nil }
+        return tiles[i]
+    }
+
+    init(restore: Bool = true) {
+        savesSession = restore
+        let saved = restore ? UserDefaults.standard.data(forKey: restoreKey) : nil
+        let state = (try? saved.map(Workspace.read)) ?? Workspace()
+        document = state
+        patch = Patch(state.tiles)
+        let kind = state.family.kinds[0]
+        brush = kind
+        turn = kind.initialTurn
+    }
+
+    private func persist() {
+        guard savesSession, let data = try? JSONEncoder().encode(document) else { return }
+        UserDefaults.standard.set(data, forKey: restoreKey)
+    }
+
+    private func apply(_ state: Workspace, fit: Bool) {
+        let changedFamily = state.family != family
+        selection = nil
+        document = state
+        patch = Patch(state.tiles)
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+        if changedFamily {
+            brush = family.kinds[0]
+            turn = brush.initialTurn
+        }
+        persist()
+        canvas?.resetInput()
+        if changedFamily || fit { canvas?.fit() }
+    }
+
+    private func commit(_ state: Workspace, fit: Bool = false, file: Bool = false) {
+        undoStack.append(Change(state: document, fit: fit, file: file))
+        if undoStack.count > 150 { undoStack.removeFirst() }
+        redoStack.removeAll()
+        apply(state, fit: fit)
+    }
+
+    func edit(_ newTiles: [Tile], fit: Bool = false) {
+        guard newTiles != tiles else { return }
+        var state = document
+        state.tiles = newTiles
+        commit(state, fit: fit)
+    }
+
+    // Undoing a placement must not change the current rules or overlays.
+    private func restore(_ change: Change) {
+        var state = change.state
+        if !change.file {
+            state.marks = document.marks
+            state.bars = document.bars
+            state.strict = document.strict
+        }
+        apply(state, fit: change.fit)
+    }
+
+    func undo() {
+        guard let last = undoStack.popLast() else { return }
+        redoStack.append(Change(state: document, fit: last.fit, file: last.file))
+        restore(last)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(Change(state: document, fit: next.fit, file: next.file))
+        restore(next)
+    }
+
+    func switchTo(_ family: Family) {
+        guard self.family != family else { return }
+        var state = document
+        state.family = family
+        tool = .place
+        apply(state, fit: true)
+    }
+
+    func start(_ example: Example?) {
+        use(.place)
+        choose(family.kinds[0])
+        edit(example?.tiles(family) ?? [], fit: true)
+        canvas?.fit()
+    }
+
+    func use(_ newTool: Tool) {
+        tool = newTool
+        selection = nil
+        canvas?.resetInput()
+    }
+
+    func choose(_ kind: Kind) {
+        guard family == kind.family else { return }
+        brush = kind
+        turn = kind.initialTurn
+        tool = .place
+        selection = nil
+        canvas?.refreshBrush()
+    }
+
+    func set(_ flag: WritableKeyPath<Workspace, Bool>, _ value: Bool) {
+        document[keyPath: flag] = value
+        persist()
+        canvas?.refreshBrush()
+    }
+
+    func rotate(_ step: Int) {
+        if let canvas, canvas.rotateActive(step) { return }
+        turn = (turn + step + 10) % 10
+        tool = .place
+        canvas?.refreshBrush()
+    }
+
+    func remove(_ index: Int?) {
+        guard let i = index, tiles.indices.contains(i) else { return }
+        var updated = tiles
+        updated.remove(at: i)
+        edit(updated)
+    }
+
+    func save() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Penrose.json"
+        panel.title = "Save both boards"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(document).write(to: url, options: .atomic)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    func open() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.title = "Open Penrose boards"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let state = try Workspace.read(Data(contentsOf: url))
+            tool = .place
+            commit(state, fit: true, file: true)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t open this Penrose file"
+            alert.informativeText = "Choose a Penrose JSON file containing two boards with valid, non-overlapping tiles."
+            alert.runModal()
+        }
+    }
+}

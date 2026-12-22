@@ -1,0 +1,151 @@
+/// Local verdict for inserting one tile. Only .mismatch can be waived.
+public enum Verdict: Equatable, Sendable {
+    case legal, mismatch, blocked
+}
+
+/// Immutable geometry and matching index for the current tabletop. During
+/// a drag, construct this once without the lifted tile and reuse on hover.
+public struct Patch: Sendable {
+    public let boundary: [Edge]
+    public let mismatchedEdges: [Edge]
+    public let mismatchedVertices: [Vertex]
+
+    private let family: Family?
+    private let shapes: [Shape]
+    private let open: [Span: Edge]
+    private let heads: [Vertex: Bool]
+    private let conflicts: Set<Vertex>
+
+    public init(_ tiles: [Tile]) {
+        family = tiles.first?.kind.family
+        shapes = tiles.map(Shape.init)
+        var open = [Span: Edge]()
+        var badEdges = [Edge]()
+        var heads = [Vertex: Bool]()
+        var conflicts = Set<Vertex>()
+        var badVertices = [Vertex]()
+        for shape in shapes {
+            for edge in shape.edges {
+                if let previous = open.removeValue(forKey: Span(edge.b, edge.a)) {
+                    if previous.tag != -edge.tag { badEdges.append(previous) }
+                } else {
+                    open[Span(edge.a, edge.b)] = edge
+                }
+                if family == .kites {
+                    let isHead = edge.tag < 0
+                    if let old = heads[edge.a], old != isHead, conflicts.insert(edge.a).inserted {
+                        badVertices.append(edge.a)
+                    }
+                    heads[edge.a] = isHead
+                }
+            }
+        }
+        self.open = open
+        self.heads = heads
+        self.conflicts = conflicts
+        // Keep a stable traversal order when several edges are equally close.
+        boundary = shapes.flatMap(\.edges).filter { open[Span($0.a, $0.b)] != nil }
+        mismatchedEdges = badEdges
+        mismatchedVertices = badVertices
+    }
+
+    public func check(_ tile: Tile) -> Verdict {
+        guard family == nil || tile.kind.family == family else { return .blocked }
+        let candidate = Shape(tile)
+        if shapes.contains(where: { $0.blocks(candidate) }) { return .blocked }
+
+        for edge in candidate.edges {
+            if let back = open[Span(edge.b, edge.a)], back.tag != -edge.tag {
+                return .mismatch
+            }
+            if let wasHead = heads[edge.a], wasHead != (edge.tag < 0) || conflicts.contains(edge.a) {
+                return .mismatch
+            }
+        }
+        return .legal
+    }
+
+    /// Glue an edge of the requested kind in reverse to the exposed edge,
+    /// putting the new tile on its right. Include all distinct decorations.
+    public func placements(on edge: Edge, kind: Kind, strict: Bool) -> [Tile] {
+        guard kind.family == family, open[Span(edge.a, edge.b)] == edge else { return [] }
+        var matches = [Tile]()
+        var defects = [Tile]()
+        let template = Tile(kind)
+        for (index, side) in template.edges.enumerated() {
+            if strict && side.tag != -edge.tag { continue }
+            if family == .kites && abs(side.tag) != abs(edge.tag) { continue }
+            let rotated = Tile(kind, turn: edge.direction + 5 - side.direction)
+            let snapped = rotated.translated(by: edge.b - rotated.vertices[index])
+            switch check(snapped) {
+            case .legal: matches.append(snapped)
+            case .mismatch:
+                if !strict { defects.append(snapped) }
+            case .blocked: break
+            }
+        }
+        return matches + defects
+    }
+}
+
+/// Directed key independent of the markings.
+private struct Span: Hashable {
+    let a, b: Vertex
+    init(_ a: Vertex, _ b: Vertex) { self.a = a; self.b = b }
+}
+
+private struct Shape: Sendable {
+    let edges: [Edge]
+    let pieces: [[Edge]]
+
+    init(_ tile: Tile) {
+        let e = tile.edges
+        edges = e
+        if tile.kind == .dart {
+            // Split the concave polygon along the symmetry axis, vertex 0→2.
+            let axis = Edge(a: e[0].a, b: e[2].a, tag: 0, direction: mod10(tile.turn + 1))
+            pieces = [[e[0], e[1], axis.reversed], [axis, e[2], e[3]]]
+        } else {
+            pieces = [e]
+        }
+    }
+
+    func blocks(_ other: Shape) -> Bool {
+        // All tiles lie within φ of vertex 0. Two projections onto normals
+        // to the 0° and 72° axes give a cheap exact rejection for distant tiles.
+        let delta = edges[0].a - other.edges[0].a
+        if delta.isDistant { return false }
+        if hasPartialContact(edges, other.edges) || hasPartialContact(other.edges, edges) {
+            return true
+        }
+        for a in pieces {
+            for b in other.pieces where !separated(a, b) && !separated(b, a) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Separating-axis test for open convex pieces. Contact along an edge is allowed.
+    private func separated(_ a: [Edge], _ b: [Edge]) -> Bool {
+        a.contains { e in
+            b.allSatisfy { ($0.a - e.a).side(of: e.direction) <= 0 }
+        }
+    }
+
+    /// A vertex in the interior of an actual side forms a T-junction. Once
+    /// collinearity holds, project along any transverse axis to check between-ness.
+    private func hasPartialContact(_ a: [Edge], _ b: [Edge]) -> Bool {
+        for e in a {
+            for vertex in b where vertex.a != e.a && vertex.a != e.b {
+                let delta = vertex.a - e.a
+                if delta.side(of: e.direction) == 0,
+                   delta.side(of: e.direction + 2) < 0,
+                   (vertex.a - e.b).side(of: e.direction + 2) > 0 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+}

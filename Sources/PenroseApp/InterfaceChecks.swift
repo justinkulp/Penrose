@@ -1,0 +1,128 @@
+#if DEBUG
+import AppKit
+import PenroseCore
+
+// Run in an isolated, non-restoring workspace with 'swift run Penrose --check-ui'.
+// Exercise actual AppKit event handlers without posting global events or
+// requiring Accessibility or Screen Recording permissions.
+@MainActor func checkInterface(_ studio: Studio) {
+    func require(_ result: Bool, _ name: String) {
+        if !result { fputs("Failed: \(name)\n", stderr); exit(1) }
+        print("✓ " + name)
+    }
+    guard let canvas = studio.canvas, let window = canvas.window,
+          let view = window.contentView else { fputs("No window\n", stderr); exit(1) }
+    func event(_ type: NSEvent.EventType, _ p: CGPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: canvas.convert(p, to: nil),
+                           modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                           clickCount: 1, pressure: 1)!
+    }
+    func click(_ p: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+        canvas.mouseDown(with: event(.leftMouseDown, p, flags))
+        canvas.mouseUp(with: event(.leftMouseUp, p, flags))
+    }
+    func drag(_ a: CGPoint, _ b: CGPoint) {
+        canvas.mouseDown(with: event(.leftMouseDown, a))
+        canvas.mouseDragged(with: event(.leftMouseDragged, b))
+        canvas.mouseUp(with: event(.leftMouseUp, b))
+    }
+    func point(_ tile: Tile) -> CGPoint { canvas.viewPoint(tile.center) }
+    require(canvas.bounds.width > 400 && canvas.bounds.height > 300, "Native window and canvas")
+    require(TileArt.validateBars(), "Ammann bars in all forty orientations")
+    if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let file = URL(fileURLWithPath: ".build/tabletop.png")
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+    }
+    let openEdge = studio.patch.boundary.first { e in
+        studio.family.kinds.allSatisfy { !studio.patch.placements(on: e, kind: $0, strict: true).isEmpty }
+    }
+    if let edge = openEdge {
+        canvas.mouseMoved(with: event(.mouseMoved, canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)))
+        if let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) {
+            canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+            let file = URL(fileURLWithPath: ".build/hover.png")
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+        }
+    }
+    for family in Family.allCases {
+        studio.switchTo(family)
+        for example in Example.choices(family) {
+            studio.start(example)
+            let tiles = studio.tiles
+            let valid = tiles.indices.allSatisfy {
+                var others = tiles
+                let tile = others.remove(at: $0)
+                return Patch(others).check(tile) == .legal
+            }
+            require(valid, "Legal " + example.rawValue)
+        }
+        studio.start(nil)
+        let origin = canvas.viewPoint(.zero)
+        click(origin)
+        require(studio.tiles.count == 1, "Place a tile")
+        let first = studio.tiles[0]
+        require(first.origin == .zero && length(point(first) - origin) < 1, "First tile defines origin")
+        let edge = first.edges[0]
+        let mid = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+        canvas.mouseMoved(with: event(.mouseMoved, mid))
+        require(canvas.preview?.choices.count == 2, "Two strict fits on first edge")
+        canvas.cycle(1)
+        let chosen = canvas.preview?.tile
+        click(mid)
+        require(studio.tiles.count == 2 && studio.tiles.last == chosen, "Cycle and attach")
+        let old = studio.tiles
+        drag(point(first), point(studio.tiles[1]))
+        require(studio.tiles == old, "Reject overlapping drag and restore original")
+        studio.undo()
+        require(studio.tiles.count == 1, "Undo")
+        studio.redo()
+        require(studio.tiles.count == 2, "Redo")
+        studio.undo()
+        studio.set(\.strict, false)
+        canvas.mouseMoved(with: event(.mouseMoved, mid))
+        let choices = canvas.preview?.choices ?? []
+        let i = choices.firstIndex { studio.patch.check($0) == .mismatch }
+        require(i != nil, "Defect alternatives")
+        canvas.cycle(i ?? 0)
+        click(mid)
+        require(!studio.patch.mismatchedEdges.isEmpty, "Place a mismatched tile")
+        studio.set(\.strict, true)
+        studio.undo()
+        require(studio.document.strict, "Undo preserves mode")
+        let destination = origin + CGPoint(x: 185, y: 0)
+        drag(point(first), destination)
+        require(studio.tiles.count == 1 && length(point(studio.tiles[0]) - destination) < 1, "Drag a tile")
+        let anchor = studio.tiles[0]
+        for kind in family.kinds {
+            let t = Tile(kind, at: Vertex.unit(0))
+            require((0..<10).reduce(t) { prev, _ in prev.spun(1) } == t, "Exact rotation of " + kind.title)
+        }
+        click(point(anchor))
+        require(studio.selected == anchor, "Select")
+        for _ in 0..<10 { studio.rotate(1) }
+        require(studio.selected == anchor, "Ten rotations restore exact coordinates")
+        studio.use(.erase)
+        click(point(anchor))
+        require(studio.tiles.isEmpty, "Erase")
+        studio.start(Example.choices(family)[0])
+        let center = point(studio.tiles[0])
+        let before = canvas.world(center)
+        canvas.zoom(by: 1.25, around: center)
+        require(length(canvas.world(center) - before) < 1e-8, "Anchored zoom")
+        studio.use(.pan)
+        drag(center, center + CGPoint(x: 30, y: 30))
+        require(length(point(studio.tiles[0]) - center - CGPoint(x: 30, y: 30)) < 1e-6, "Pan")
+    }
+    let state = studio.document
+    let copy = try? Workspace.read(JSONEncoder().encode(state))
+    require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")
+    var invalid = state
+    invalid.rhombs = [Tile(.thin), Tile(.thin)]
+    let accepted = try? Workspace.read(JSONEncoder().encode(invalid))
+    require(accepted == nil, "Refuse overlapping file")
+    print("All tabletop checks passed.")
+    exit(0)
+}
+#endif
