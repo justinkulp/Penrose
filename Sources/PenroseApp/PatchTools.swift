@@ -40,6 +40,13 @@ struct PatchActions: View {
         Toggle("Show forced moves and dead ends", isOn: Binding(
             get: { studio.analysis != nil }, set: { studio.showAnalysis($0) }))
             .keyboardShortcut("g", modifiers: [.command])
+        Divider()
+        Button { studio.holesVisible = true } label: {
+            Label("Inspect holes…", systemImage: "circle.dashed")
+        }.disabled(studio.tiles.isEmpty)
+        Button { studio.decapodVisible = true } label: {
+            Label("Build decapod…", systemImage: "seal")
+        }
     }
 }
 

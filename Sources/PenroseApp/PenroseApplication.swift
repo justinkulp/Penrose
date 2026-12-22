@@ -153,6 +153,8 @@ struct Workbench: View {
             else { return false }
             return true
         }
+        .sheet(isPresented: $studio.holesVisible) { HolePane(studio: studio) }
+        .sheet(isPresented: $studio.decapodVisible) { DecapodSheet(studio: studio) }
         .sheet(item: $studio.operation) { TransformSheet(studio: studio, operation: $0) }
         .sheet(isPresented: $studio.helpVisible) { Guide() }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {

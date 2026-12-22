@@ -74,6 +74,8 @@ struct Workspace: Codable {
         edit(tiles + (all ? a.moves : [a.moves[0]]))
     }
 
+    @Published var holesVisible = false
+    @Published var decapodVisible = false
     @Published var operation: PatchOperation?
     @Published var inspection: Tile?
     @Published private(set) var canUndo = false
@@ -233,6 +235,15 @@ struct Workspace: Codable {
         var updated = tiles
         updated.remove(at: i)
         edit(updated)
+    }
+
+    func installRhombs(_ tiles: [Tile]) {
+        var state = document
+        state.family = .rhombs
+        state.tiles = tiles
+        tool = .place
+        showingBoards = false
+        commit(state, fit: true)
     }
 
     func acceptTransform(_ output: [Tile]) {

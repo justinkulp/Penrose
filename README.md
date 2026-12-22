@@ -41,6 +41,10 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 **Show forced moves and dead ends** (⌘G) checks the exposed edges, including holes. A green plus indicates one strict fit and a red cross indicates none. The count deduplicates forced tiles fitting several edges. Place one tile or the current round, then review the updated choices. If forced tiles conflict, the app warns you and disables automatic placement.
 
+**Inspect holes** lists simple closed gaps, draws the chosen boundary and lets you copy its counterclockwise word. Use **Find fill** to preview a strict local filling and **Place fill** to accept it. The search reports unresolved cases separately, including islands, holes larger than 64 tiles or 130 edges, and searches that exceed the work limit.
+
+**Build decapod** constructs a ring of 70 rhombs around a regular decagonal hole. Choose a preset, paste ten signs, or flip individual arrows. Only the ten rotations of the cartwheel word have a strict interior filling. The ring itself need not extend to an infinite tiling.
+
 ## Geometry
 
 - **Strict** checks each new contact. A locally legal patch can still reach a dead end. Switching to Strict keeps existing defects visible.

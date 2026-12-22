@@ -25,6 +25,8 @@ final class GeometryTests {
         suite.vertexOnlyContact()
         suite.checksAllNeighbors()
         suite.boundaryChecks()
+        suite.holeChecks()
+        suite.decapodChecks()
         try suite.transformations()
         try suite.cartwheelFillings()
         print("Passed \(suite.count) geometry checks.")

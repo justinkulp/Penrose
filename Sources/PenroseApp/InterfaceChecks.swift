@@ -192,6 +192,16 @@ import PenroseCore
     studio.undo()
     require(studio.tiles.count == intact.count - 1, "Undo forced round")
     studio.showAnalysis(false)
+    studio.installRhombs(Decapod.exterior("++-++--+--"))
+    let holes = HoleSolver.holes(in: studio.tiles)
+    require(holes.count == 1 && holes.first?.edges.count == 10, "Decapod hole inspector")
+    if case .filled(let patch) = holes[0].solve(against: studio.tiles) {
+        require(patch.count == 10, "Ten-tile local filling")
+        studio.edit(studio.tiles + patch)
+        require(HoleSolver.holes(in: studio.tiles).isEmpty, "Closed decapod")
+    } else { require(false, "Cartwheel must be fillable") }
+    studio.undo()
+    studio.undo()
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")
