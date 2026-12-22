@@ -202,16 +202,16 @@ struct CanvasHost: NSViewRepresentable {
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
-            status(allowed ? "Mismatched marks  ·  Click to place  ·  Tab for alternatives" : "Marks must agree in Strict mode", error: true)
+            status(allowed ? "Mismatched marks  ·  Click to place  ·  Scroll or Tab" : "Marks must agree in Strict mode", error: true)
         } else if proposal.edge != nil {
             let n = proposal.choices.count
             if n == 1 {
                 status("\(tile.kind.title)  ·  Only local fit")
             } else if studio.document.strict {
                 let names = proposal.choices.map { $0.kind.title }.joined(separator: " or ")
-                status("\(names)  ·  Tab to switch")
+                status("\(names)  ·  Scroll or Tab to switch")
             } else {
-                status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  Tab to cycle")
+                status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  Scroll or Tab to cycle")
             }
         } else if studio.selected != nil && moving == nil {
             status("R rotates selected tile  ·  Esc clears selection")
@@ -351,11 +351,66 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if event.hasPreciseScrollingDeltas && !event.modifierFlags.contains(.command) {
-            pan(CGPoint(x: event.scrollingDeltaX, y: -event.scrollingDeltaY))
+        scroll(at: location(event), delta: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
+               precise: event.hasPreciseScrollingDeltas, phase: event.phase,
+               momentum: event.momentumPhase, flags: event.modifierFlags, time: event.timestamp)
+    }
+
+    // Bind a two-finger gesture to its initial action. In particular, lifting
+    // the fingers after cycling must never pan the board or change the choice.
+    private enum ScrollTarget {
+        case undecided, viewport, fits(PenroseCore.Edge)
+    }
+    private var scrollTarget = ScrollTarget.undecided
+    private var travel: CGFloat = 0
+    private var lastScroll: TimeInterval = 0
+    private var lastStep: TimeInterval = 0
+
+    func scroll(at point: CGPoint, delta: CGPoint, precise: Bool,
+                phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [],
+                flags: NSEvent.ModifierFlags = [], time: TimeInterval) {
+        if !momentum.isEmpty {
+            if case .fits = scrollTarget { return }
         } else {
-            let speed: CGFloat = event.hasPreciseScrollingDeltas ? 0.008 : 0.085
-            zoom(by: exp(event.scrollingDeltaY * speed), around: location(event))
+            let newGesture = phase.contains(.began) || phase.contains(.mayBegin)
+            if !precise || newGesture || (phase.isEmpty && time - lastScroll > 0.18) {
+                scrollTarget = .undecided
+                travel = 0
+                lastStep = 0
+            }
+            lastScroll = time
+        }
+        guard delta != .zero, !phase.contains(.cancelled) else { return }
+
+        if case .undecided = scrollTarget {
+            if momentum.isEmpty, studio.tool == .place, press == nil, !space,
+               flags.intersection([.command, .option]).isEmpty,
+               abs(delta.y) >= abs(delta.x), let edge = preview?.edge,
+               let pointer, length(point - pointer) < 4,
+               (preview?.choices.count ?? 0) > 1 {
+                scrollTarget = .fits(edge)
+            } else {
+                scrollTarget = .viewport
+            }
+        }
+        if case let .fits(edge) = scrollTarget {
+            guard preview?.edge == edge, delta.y != 0 else { return }
+            if precise {
+                if travel * delta.y < 0 { travel = 0 }
+                travel += delta.y
+                let threshold: CGFloat = lastStep == 0 ? 7 : 42
+                guard abs(travel) >= threshold, time - lastStep >= 0.13 else { return }
+                lastStep = time
+                travel = 0
+            }
+            cycle(delta.y < 0 ? 1 : -1)
+            return
+        }
+
+        if precise && !flags.contains(.command) {
+            pan(CGPoint(x: delta.x, y: -delta.y))
+        } else {
+            zoom(by: exp(delta.y * (precise ? 0.008 : 0.085)), around: point)
         }
         status()
     }

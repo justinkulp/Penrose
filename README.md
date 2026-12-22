@@ -4,21 +4,21 @@ A native macOS tabletop for building Penrose patches tile by tile. The two board
 
 ## First moves
 
-Open **Penrose.app**. Hover over a boundary edge. The highlighted name and translucent shape show what a click will add. Press **Tab** to cycle through the choices, then click. For a blank tabletop, use **⌘N**. Undo restores the previous patch.
+Open **Penrose.app**. Hover over a boundary edge. The highlighted name and translucent shape show what a click will add. Scroll vertically or press **Tab** to cycle through the choices, then click. Reverse the scroll or press **⇧Tab** to go back. For a blank tabletop, use **⌘N**. Undo restores the previous patch.
 
 | Action | Control |
 | --- | --- |
 | Pick a tile | 1 or 2, or click its picture |
 | Place, erase or pan | P, E or H |
 | Move a tile | Drag it. An invalid drop returns it to its starting position. |
-| Turn by 36° | R or ⇧R. A selected tile takes priority. At a snap target use Tab to change the fit. |
+| Turn by 36° | R or ⇧R. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
 | Place freely | Hold Option to suspend snapping |
 | Remove a tile | Select it and press Delete, or right-click |
 | Inspect or copy exact coordinates | Right-click → Inspect, or select and press I |
 | Cancel a move or clear selection | Esc |
 | Toggle matching marks or Ammann lines | M or A |
-| Pan | Space-drag or two-finger scroll |
-| Zoom and fit | Pinch, mouse wheel, + or −. Press F to fit. |
+| Pan | Space-drag or two-finger scroll away from placement choices |
+| Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press F to fit. |
 | Undo and redo | ⌘Z and ⇧⌘Z |
 | Save a JSON copy or open one | ⌘S and ⌘O |
 | Help | ⌘/ |

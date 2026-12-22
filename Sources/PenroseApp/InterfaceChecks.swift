@@ -68,7 +68,27 @@ import PenroseCore
         let mid = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
         canvas.mouseMoved(with: event(.mouseMoved, mid))
         require(canvas.preview?.choices.count == 2, "Two strict fits on first edge")
-        canvas.cycle(1)
+        let original = canvas.preview?.tile
+        let originalScale = canvas.scale
+        let originalCenter = canvas.world(mid)
+        func scroll(_ dy: CGFloat, _ time: TimeInterval, precise: Bool = false,
+                    phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [],
+                    flags: NSEvent.ModifierFlags = []) {
+            canvas.scroll(at: mid, delta: CGPoint(x: 0, y: dy), precise: precise,
+                          phase: phase, momentum: momentum, flags: flags, time: time)
+        }
+        scroll(-3, 1)
+        require(canvas.preview?.index == 1, "One wheel event chooses one alternative")
+        scroll(1, 1.1)
+        require(canvas.preview?.tile == original, "Reverse wheel selection")
+        scroll(-2, 2, precise: true, phase: .began)
+        require(canvas.preview?.tile == original, "Ignore initial trackpad jitter")
+        scroll(-9, 2.02, precise: true, phase: .changed)
+        scroll(-50, 2.03, precise: true, phase: .changed)
+        scroll(0, 2.05, precise: true, phase: .ended)
+        scroll(-100, 2.2, precise: true, momentum: .began)
+        require(canvas.preview?.index == 1 && canvas.scale == originalScale &&
+                canvas.world(mid) == originalCenter, "Trackpad cycles once, no drift from momentum")
         let chosen = canvas.preview?.tile
         click(mid)
         require(studio.tiles.count == 2 && studio.tiles.last == chosen, "Cycle and attach")
@@ -85,7 +105,11 @@ import PenroseCore
         let choices = canvas.preview?.choices ?? []
         let i = choices.firstIndex { studio.patch.check($0) == .mismatch }
         require(i != nil, "Defect alternatives")
-        canvas.cycle(i ?? 0)
+        scroll(1, 3)
+        require(canvas.preview?.index == choices.count - 1, "Reverse through defect fits")
+        scroll(-1, 3.1)
+        require(canvas.preview?.index == 0, "Wrap to first placement")
+        for j in 0..<(i ?? 0) { scroll(-1, 4 + Double(j)) }
         click(mid)
         require(!studio.patch.mismatchedEdges.isEmpty, "Place a mismatched tile")
         studio.set(\.strict, true)
@@ -106,6 +130,8 @@ import PenroseCore
         studio.use(.erase)
         click(point(anchor))
         require(studio.tiles.isEmpty, "Erase")
+        scroll(-1, 20)
+        require(canvas.scale < originalScale, "Wheel zooms off an edge")
         studio.start(Example.choices(family)[0])
         let center = point(studio.tiles[0])
         let before = canvas.world(center)
@@ -115,6 +141,23 @@ import PenroseCore
         drag(center, center + CGPoint(x: 30, y: 30))
         require(length(point(studio.tiles[0]) - center - CGPoint(x: 30, y: 30)) < 1e-6, "Pan")
     }
+    // Two thick rhombs below a common double-arrow head form a 144° notch.
+    // The same horizontal thin rhomb must be offered from either side.
+    studio.switchTo(.rhombs)
+    let left = Tile(.thick, turn: 5), right = Tile(.thick, turn: 7)
+    let below = Tile(.thin, at: Vertex.unit(7) + .unit(5) + .unit(9))
+    studio.use(.place)
+    studio.edit([left, right], fit: true)
+    studio.choose(.thin)
+    studio.set(\.bars, true)
+    for side in [left.edges[2], right.edges[1]] {
+        let middle = canvas.viewPoint((side.a.point + side.b.point) * 0.5)
+        canvas.mouseMoved(with: event(.mouseMoved, middle))
+        require(canvas.preview?.tile == below, "Thin rhomb closes the 144° notch")
+    }
+    let mid = canvas.viewPoint((left.edges[2].a.point + left.edges[2].b.point) * 0.5)
+    click(mid)
+    require(studio.tiles.last == below && studio.patch.mismatchedEdges.isEmpty, "Both seams agree")
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
     require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")

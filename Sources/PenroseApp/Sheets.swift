@@ -57,7 +57,7 @@ struct Guide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Using the tabletop").font(.title2.bold())
-            Text("Pick a tile, then click to place it. Hover over an open edge to preview a fit. Tab cycles through the choices, including the other tile type. Hold Option for free placement.")
+            Text("Pick a tile, then click to place it. Hover over an open edge to preview a fit. Scroll or press Tab to cycle through the available fits. Hold Option for free placement.")
             Text("Drag a tile to move it. Click to select it, then rotate or delete it. Right-click to inspect exact coordinates. Dragging a tile off the board cancels the move.")
             Divider()
             Text("Matching rules").font(.headline)
@@ -66,7 +66,7 @@ struct Guide: View {
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {
                 shortcut("1 / 2", "Choose a tile", "P / E / H", "Place / Erase / Pan")
-                shortcut("R / ⇧R", "Turn left / right", "Tab", "Next fit")
+                shortcut("R / ⇧R", "Turn left / right", "Scroll / Tab", "Next fit")
                 shortcut("A / M", "Lines / Marks", "I", "Inspect selection")
                 shortcut("Space + drag", "Pan", "F", "Fit tiles")
                 shortcut("⌘Z / ⇧⌘Z", "Undo / Redo", "⌘N", "Clear current board")
