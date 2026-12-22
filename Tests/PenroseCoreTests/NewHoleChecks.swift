@@ -1,0 +1,95 @@
+import PenroseCore
+
+extension GeometryTests {
+    func newHoleChecks() {
+        func outside(_ side: Edge, _ kind: Kind) -> Tile {
+            Tile(kind, at: side.b, turn: side.reversed.direction)
+        }
+
+        func recover(_ rim: [Tile], _ missing: [Tile], word: String? = nil) {
+            let ideal = rim + missing
+            expect(Patch(ideal).mismatchedVertices.isEmpty)
+            let holes = HoleSolver.holes(in: rim)
+            expect(holes.count == 1)
+            let hole = holes[0]
+            expect(Set(hole.edges) == Set(Patch(missing).boundary))
+            expect(HoleSolver.holes(in: rim.reversed()).first?.edges == hole.edges)
+            if let word { expect(hole.word == word) }
+            guard case .filled(let fill) = hole.solve(against: rim) else { expect(false); return }
+            expect(Set(fill) == Set(missing))
+            var patch = rim
+            for tile in fill {
+                expect(Patch(patch).check(tile) == .legal)
+                patch.append(tile)
+            }
+            expect(HoleSolver.holes(in: patch).isEmpty)
+            guard case .inconclusive = hole.solve(against: patch) else { expect(false); return }
+        }
+
+        // Construct collars by hand, independently of the attachment solver.
+        let cases: [(Kind, [Kind], String)] = [
+            (.octSquare, [.octRhomb], "0° 90° 180° 270°"),
+            (.octRhomb, [.octSquare], "0° 45° 180° 225°"),
+            (.dodecSquare, [.hexagon], "0° 90° 180° 270°"),
+            (.dodecRhomb, [.dodecSquare], "0° 30° 180° 210°"),
+            (.hexagon, [.dodecSquare, .dodecRhomb], "0° 60° 120° 180° 240° 300°"),
+            (.triSquare, [.triangle], "0° 90° 180° 270°"),
+            (.triangle, [.triSquare], "0° 120° 240°")
+        ]
+        for (kind, neighbors, word) in cases {
+            let order = kind.family.order
+            let shift = Vertex(1 << 42, -1 << 40, 0, 0, order: order)
+            for turn in 0..<order {
+                let center = Tile(kind, at: shift, turn: turn)
+                let rim = center.edges.enumerated().map { i, edge in
+                    outside(edge, neighbors[i % neighbors.count])
+                }
+                recover(rim, [center], word: turn == 0 ? word : nil)
+            }
+        }
+
+        // Eight acute rhomb corners, with a square in each exterior notch.
+        let octants = (0..<8).map { Tile(.octRhomb, turn: $0) }
+        let squares = (0..<8).map { Tile(.octSquare, at: .unit($0, order: 8), turn: $0 - 1) }
+        recover(squares, octants)
+
+        let wheel = stride(from: 0, to: 12, by: 2).map { Tile(.triangle, turn: $0) }
+        let collar = Patch(wheel).boundary.map { outside($0, .triSquare) }
+        recover(collar, wheel)
+
+        // The same area as one hexagon and three rhombs also allows one
+        // hexagon, a square and one rhomb. The latter cannot fit this rim.
+        let center = Tile(.hexagon)
+        var gap = [center], rim = [Tile]()
+        for (i, e) in center.edges.enumerated() {
+            if i.isMultiple(of: 2) {
+                let r = outside(e, .dodecRhomb)
+                gap.append(r)
+                for side in r.edges {
+                    if side.direction == e.direction { rim.append(outside(side, .dodecSquare)) }
+                    if side.direction == e.direction + 1 { rim.append(outside(side, .hexagon)) }
+                }
+            } else {
+                rim.append(outside(e, .dodecSquare))
+            }
+        }
+        recover(rim, gap)
+
+        // A 2×1 octagonal hole. Each square alone agrees with the rim and the
+        // two squares agree with one another. Together they require 221111 at
+        // the lower midpoint, which is absent from the vertex atlas.
+        let x = Vertex.unit(0, order: 8), y = Vertex.unit(2, order: 8)
+        let fan = (4...7).map { Tile(.octRhomb, turn: $0) }
+        let ring = fan + [Tile(.octRhomb, at: y + x, turn: 6),
+                          Tile(.octRhomb, at: y - x, turn: 5),
+                          Tile(.octRhomb, at: y), Tile(.octRhomb, at: y, turn: 3)]
+        let left = Tile(.octSquare, at: .unit(4, order: 8)), right = Tile(.octSquare)
+        expect(Patch(ring).mismatchedVertices.isEmpty)
+        expect(Patch([left]).check(right) == .legal)
+        expect(Patch(ring).check(left) == .legal && Patch(ring).check(right) == .legal)
+        expect(Patch(ring + [left]).check(right) == .mismatch)
+        let blocked = HoleSolver.holes(in: ring)
+        expect(blocked.count == 1 && blocked[0].edges.count == 6)
+        guard case .impossible = blocked[0].solve(against: ring) else { expect(false); return }
+    }
+}

@@ -58,12 +58,16 @@ private struct TableCommands: Commands {
         }
         CommandMenu("Patch") { PatchActions(studio: studio) }
         CommandMenu("Tiles") {
+            Picker("Tile Family", selection: Binding(get: { studio.family }, set: { studio.switchTo($0) })) {
+                ForEach(Family.allCases, id: \.self) { family in Text(family.title).tag(family) }
+            }
+            Divider()
             ForEach(studio.family.kinds, id: \.self) { kind in
                 Button("Choose \(kind.title)") { studio.choose(kind) }
             }
             Divider()
-            Button("Rotate Left 36°") { studio.rotate(1) }.keyboardShortcut("[")
-            Button("Rotate Right 36°") { studio.rotate(-1) }.keyboardShortcut("]")
+            Button("Rotate Left \(studio.family.degrees)°") { studio.rotate(1) }.keyboardShortcut("[")
+            Button("Rotate Right \(studio.family.degrees)°") { studio.rotate(-1) }.keyboardShortcut("]")
             Button("Remove Tile") { studio.remove(studio.selection) }.disabled(studio.selected == nil)
             Button("Inspect Tile…") { studio.inspection = studio.selected }.disabled(studio.selected == nil)
             Divider()

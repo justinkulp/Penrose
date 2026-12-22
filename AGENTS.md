@@ -15,14 +15,15 @@ Do not publish, push, sign with a personal identity, or add telemetry without co
 ## Architecture and conventions
 
 - Swift Package Manager, no external dependencies. Keep AppKit and SwiftUI out of PenroseCore. Use Core Graphics for canvas drawing. Keep view transforms separate from tile data.
-- Tile vertices use the integral basis 1, ζ, ζ², ζ³ with ζ = exp(iπ/5), ζ⁴ = ζ³ − ζ² + ζ − 1. One turn is 36° counterclockwise in a y-up plane. Use lattice equality for incidence. Convert to screen points for display and pointer input. Never repeatedly round already-snapped vertices.
+- Tile vertices use the integral basis 1, ζ, ζ², ζ³ with ζ = exp(2πi/n). For Penrose, n = 10, ζ⁴ = ζ³ − ζ² + ζ − 1. Use n = 8 for Ammann–Beenker and n = 12 for Socolar and square–triangle. One turn is 360°/n counterclockwise in a y-up plane. Use lattice equality for incidence. Convert to screen points for display and pointer input. Never repeatedly round already-snapped vertices.
 - P3 rhombs have unit edges. Along a counterclockwise walk the signed tag gives the number of arrowheads and the sign gives agreement with traversal.
 - P2 kites and darts have long edge 1 and short edge 1/φ. Positive tags run from T to H, with magnitude 1 for long and 2 for short. All coincident labels matter.
+- Additional families check undecorated vertex stars. A set of individually compatible candidates can conflict when taken together. Preserve the angular positions of gaps.
 - Strict mode checks local compatibility only. Do not claim global extendibility. Defect mode allows mismatched decorations. Both reject overlap and partial edge contacts.
 - Favor direct manipulation, clear hover previews and undo. Keep coordinates and detailed math in contextual inspection. Marking visibility must never change legality.
 
 ## Verify
 
 - `swift run PenroseChecks` runs mathematical regression tests. `swift run Penrose --check-ui` exercises the native app in an isolated document. `bash Scripts/build.sh` builds and verifies the local release bundle.
-- Exercise both families, invalid drops, edge snapping, rotations, dragging, deletion, undo/redo, pan/zoom and reopening a saved patch. Check markings at multiple zoom levels.
+- Exercise all five families, invalid drops, edge snapping, rotations, dragging, deletion, undo/redo, pan/zoom and reopening a saved patch. Check markings at multiple zoom levels.
 - Keep generated apps and build products out of Git. No user data, absolute machine paths or secrets in commits.

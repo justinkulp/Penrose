@@ -4,7 +4,8 @@ import PenroseCore
 extension Kind {
     var paletteIndex: Int {
         switch self {
-        case .thick, .kite: return 0
+        case .thick, .kite, .octSquare, .dodecSquare, .triSquare: return 0
+        case .hexagon: return 2
         default: return 1
         }
     }
@@ -68,7 +69,7 @@ enum TileArt {
 
     private static let ink = rgb(0x203847)
     private static let paper = rgb(0xF9F8F4)
-    private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4].map(rgb)
+    private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4, 0x846307].map(rgb)
     private static let phi = (1 + CGFloat(5).squareRoot()) / 2
 
     /// One named compound path per paint operation. The board and both
@@ -108,8 +109,7 @@ enum TileArt {
     static func layers(_ tiles: [Tile], scale: CGFloat, marks: Bool, bars: Bool,
                        fill: Bool = true, style: TileStyle, defects: Patch? = nil) -> [Layer] {
         guard scale > 0, let family = tiles.first?.kind.family else { return [] }
-        let decorated = family == .rhombs || family == .kites
-        let marks = marks && decorated, bars = bars && decorated
+        var coverage = [Vertex: Int]()
         let fills = (0..<3).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
         let lines = lineColors.map { _ in CGMutablePath() }
@@ -126,6 +126,20 @@ enum TileArt {
             guard marks || bars else { continue }
 
             let edges = tile.edges
+            if !family.isPenrose {
+                for (i, edge) in edges.enumerated() {
+                    if marks {
+                        let d = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
+                        coverage[edge.a, default: 0] += (d - edge.direction + family.order) % family.order
+                    }
+                    if bars && family.order == 12 {
+                        let path = lines[edge.direction % 6]
+                        path.move(to: edge.a.point)
+                        path.addLine(to: edge.b.point)
+                    }
+                }
+                continue
+            }
             if bars {
                 for line in segments(edges, family: tile.kind.family) {
                     let path = lines[line.normal]
@@ -147,6 +161,12 @@ enum TileArt {
             }
         }
 
+        if family == .octagonal && bars { octagonalLines(tiles, lines) }
+        for (v, angle) in coverage {
+            dots.addEllipse(in: circle(v.point, radius))
+            if angle < family.order { rings.addEllipse(in: circle(v.point, radius * 0.58)) }
+        }
+
         // Each layer is painted once across the whole patch. This avoids darker
         // shared edges and lets the transverse dart bar bridge the notch.
         var layers = [Layer]()
@@ -159,7 +179,7 @@ enum TileArt {
                             stroke: width * style.outlineWidth / TileStyle.standardWidth))
         if bars {
             for i in lines.indices where !lines[i].isEmpty {
-                layers.append(Layer(id: "ammann-\(i)", path: lines[i],
+                layers.append(Layer(id: family.order == 12 ? "direction-\(i)" : "ammann-\(i)", path: lines[i],
                                     color: style.monochromeBars ? .black : lineColors[i], stroke: width * 1.15))
             }
         }
@@ -187,6 +207,35 @@ enum TileArt {
             }
         }
         return layers
+    }
+
+    // Seed both diagonals of each square and continue along consecutive
+    // collinear edges in either direction, stopping at gaps in the patch.
+    private static func octagonalLines(_ tiles: [Tile], _ paths: [CGMutablePath]) {
+        var next = [[Vertex: Vertex]](repeating: [:], count: 8)
+        for tile in tiles {
+            for e in tile.edges {
+                next[e.direction][e.a] = e.b
+                next[e.reversed.direction][e.b] = e.a
+            }
+        }
+        func extend(_ start: Vertex, _ direction: Int) -> Vertex {
+            var tip = start
+            while let point = next[direction].removeValue(forKey: tip) {
+                next[(direction + 4) % 8].removeValue(forKey: point)
+                tip = point
+            }
+            return tip
+        }
+        for tile in tiles where tile.kind == .octSquare {
+            let v = tile.vertices
+            for index in 0..<2 {
+                let d = (tile.turn + 1 + 2 * index) % 8
+                let path = paths[d % 4]
+                path.move(to: extend(v[index], (d + 4) % 8).point)
+                path.addLine(to: extend(v[index + 2], d).point)
+            }
+        }
     }
 
     private static func circle(_ p: CGPoint, _ r: CGFloat) -> CGRect {

@@ -34,6 +34,12 @@ public enum TilingTransform: Sendable {
             return try scaledRhombs(asKites(tiles))
         case (.inflate, .kites):
             return try asKites(scaledRhombs(tiles))
+        case (.inflate, _):
+            let result = try OtherTilings.inflate(tiles)
+            try validate(result)
+            return result
+        default:
+            throw Failure("Conversion is available between the two Penrose boards.")
         }
     }
 
@@ -112,6 +118,13 @@ public enum TilingTransform: Sendable {
 
     private func validate(_ tiles: [Tile], input: Bool = false) throws {
         let family = tiles.first?.kind.family
+        if family?.isPenrose == false {
+            guard tiles.allSatisfy({ $0.kind.family == family }),
+                  Patch(tiles).mismatchedVertices.isEmpty else {
+                throw Failure(input ? "Resolve the incompatible vertex stars first." :
+                              "The inflated patch has an incompatible vertex star.")
+            }
+        }
         var cells = [SIMD2<Int>: [(Tile, CGPoint)]]()
         for tile in tiles {
             guard tile.kind.family == family else {

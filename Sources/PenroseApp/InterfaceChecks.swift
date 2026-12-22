@@ -35,6 +35,15 @@ import PenroseCore
         let file = URL(fileURLWithPath: ".build/tabletop.png")
         try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
     }
+    func snapshot(_ name: String) {
+        // Give SwiftUI a chance to lay out the changed palette.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.27))
+        if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let file = URL(fileURLWithPath: ".build/" + name + ".png")
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+        }
+    }
     let openEdge = studio.patch.boundary.first { e in
         studio.family.kinds.allSatisfy { !studio.patch.placements(on: e, kind: $0, strict: true).isEmpty }
     }
@@ -46,7 +55,7 @@ import PenroseCore
             try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
         }
     }
-    for family in Family.allCases {
+    for family in Family.allCases where family.isPenrose {
         studio.switchTo(family)
         for example in Example.choices(family) {
             studio.start(example)
@@ -147,6 +156,52 @@ import PenroseCore
         drag(center, center + CGPoint(x: 30, y: 30))
         require(length(point(studio.tiles[0]) - center - CGPoint(x: 30, y: 30)) < 1e-6, "Pan")
     }
+    let old = try? Workspace.read(JSONEncoder().encode(studio.document))
+    require(old?.version == 1 && old?.octagonal == nil, "Older P2/P3 documents stay readable")
+    for family in Family.allCases where !family.isPenrose {
+        studio.switchTo(family)
+        let sample = studio.tiles
+        require(sample.count > 20 && studio.patch.mismatchedVertices.isEmpty, "Example " + family.title)
+        studio.set(\.bars, family == .octagonal)
+        snapshot(family.rawValue)
+        for example in Example.choices(family) {
+            let tiles = example.tiles(family)
+            let valid = tiles.indices.allSatisfy {
+                var rest = tiles
+                let tile = rest.remove(at: $0)
+                return Patch(rest).check(tile) == .legal
+            }
+            require(valid, "Valid " + example.rawValue + " · " + family.title)
+        }
+        for kind in family.kinds {
+            studio.start(nil)
+            studio.choose(kind)
+            let center = canvas.viewPoint(.zero)
+            click(center)
+            guard let tile = studio.tiles.first else { require(false, "Missing tile"); return }
+            require(tile.origin == .zero(order: family.order) && length(point(tile) - center) < 1,
+                    "Drop " + kind.title)
+            click(point(tile))
+            for _ in 0..<kind.orientationCount { studio.rotate(1) }
+            require(studio.selected == tile, "Exact rotation of " + kind.title)
+            studio.choose(kind)
+            let edge = tile.edges[0]
+            let mid = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+            canvas.mouseMoved(with: event(.mouseMoved, mid))
+            let choices = canvas.preview?.choices ?? []
+            require(!choices.isEmpty && Set(choices).count == choices.count, "Distinct choices for " + kind.title)
+            canvas.cycle(1)
+            let choice = canvas.preview?.tile
+            click(mid)
+            require(studio.tiles.count == 2 && studio.tiles.last == choice, "Attach next to " + kind.title)
+            studio.undo()
+            studio.use(.erase)
+            click(point(tile))
+            require(studio.tiles.isEmpty, "Erase " + kind.title)
+        }
+        studio.start(.patch)
+        require(studio.tiles == sample, "Return to " + family.title)
+    }
     // Two thick rhombs below a common double-arrow head form a 144° notch.
     // The same horizontal thin rhomb must be offered from either side.
     studio.switchTo(.rhombs)
@@ -173,6 +228,7 @@ import PenroseCore
             studio.acceptTransform(enlarged)
             require(studio.family == family && enlarged.count > original.tiles.count, "Inflate \(family.title)")
             studio.undo()
+            guard family.isPenrose else { continue }
             let convert: PatchOperation = family == .rhombs ? .convert : .scaled
             studio.acceptTransform(try convert.result(studio.tiles))
             require(studio.family != family && !studio.tiles.isEmpty, "Convert \(family.title)")
@@ -218,28 +274,43 @@ import PenroseCore
     } catch { require(false, "Export failed \(error)") }
     let state = studio.document
     let copy = try? Workspace.read(JSONEncoder().encode(state))
-    require(copy?.rhombs == state.rhombs && copy?.kites == state.kites, "Save / reopen both boards")
+    require(copy?.version == 2 && Family.allCases.allSatisfy { copy?.board($0) == state.board($0) },
+            "Save / reopen all five boards")
     do {
         let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let scratch = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = scratch.appendingPathComponent("My tilings", isDirectory: true).resolvingSymlinksInPath()
         let folder = root.appendingPathComponent("Patterns", isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: root) }
+        defer { try? files.removeItem(at: scratch) }
         let file = root.appendingPathComponent("Rosette.json")
         studio.browse(root)
-        studio.expandedFolders.insert(folder)
+        let first = try BoardFolder.children(studio.folder!)
+        studio.expandedFolders.insert(first[0])
+        let nested = folder.appendingPathComponent("Cartwheel.json")
+        var pattern = state
+        pattern.rhombs = Decapod.exterior("++-++--+--")
+        try JSONEncoder().encode(pattern).write(to: nested)
         studio.toggleBoards()
         studio.toggleBoards()
-        require(studio.showingBoards && studio.expandedFolders.contains(folder), "Return to expanded folder tree")
+        require(studio.showingBoards && studio.expandedFolders.contains(first[0]), "Return to expanded folder tree")
         try studio.saveBoard(file)
         studio.start(nil)
         let children = try BoardFolder.children(root)
         require(children.count == 2 && children[0].hasDirectoryPath, "Folder tree lists nested folders and JSON")
-        try studio.readBoard(file)
-        require(studio.tiles == state.tiles && studio.recent == [file] && studio.lastBoard == file, "Open saved board and deduplicate Recents")
+        try studio.readBoard(children[1])
+        require(studio.tiles == state.tiles && studio.recent == [file.resolvingSymlinksInPath()] && studio.lastBoard == file.resolvingSymlinksInPath(), "Open saved board and deduplicate Recents")
+        require(studio.lastBoard?.path == children[1].path, "Current file highlighted in folder")
+        snapshot("boards")
         studio.undo()
         require(studio.tiles.isEmpty, "Undo opening a file")
         studio.redo()
+        let leaf = try BoardFolder.children(children[0])
+        try studio.readBoard(leaf[0])
+        require(studio.tiles == pattern.tiles && studio.recent.count == 2, "Open nested file")
+        studio.undo()
+        require(studio.tiles == state.tiles && studio.lastBoard == file.resolvingSymlinksInPath(),
+                "Undo restores previous board and highlight")
     } catch { require(false, "Library error \(error)") }
     var invalid = state
     invalid.rhombs = [Tile(.thin), Tile(.thin)]

@@ -7,7 +7,8 @@ enum PatchOperation: String, Identifiable {
     case scaled = "Convert to rhombs (×φ)"
     var id: String { rawValue }
     func title(for family: Family) -> String {
-        self != .convert ? rawValue : "Convert to " + (family == .rhombs ? "kites & darts" : "rhombs")
+        if self == .inflate { return "Inflate by " + family.scaleLabel }
+        return self != .convert ? rawValue : "Convert to " + (family == .rhombs ? "kites & darts" : "rhombs")
     }
     func result(_ input: [Tile]) throws -> [Tile] {
         let operation: TilingTransform
@@ -25,15 +26,17 @@ struct PatchActions: View {
     var body: some View {
         Group {
             Button { studio.operation = .inflate } label: {
-                Label("Inflate by φ…", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label(PatchOperation.inflate.title(for: studio.family) + "…", systemImage: "arrow.up.left.and.arrow.down.right")
             }.keyboardShortcut("i", modifiers: [.shift, .command])
             if studio.family == .kites {
                 Button { studio.operation = .scaled } label: {
                     Label("Convert to rhombs (×φ)…", systemImage: "diamond")
                 }
             }
-            Button { studio.operation = .convert } label: {
-                Label(PatchOperation.convert.title(for: studio.family) + "…", systemImage: "arrow.triangle.2.circlepath")
+            if studio.family.isPenrose {
+                Button { studio.operation = .convert } label: {
+                    Label(PatchOperation.convert.title(for: studio.family) + "…", systemImage: "arrow.triangle.2.circlepath")
+                }
             }
         }.disabled(studio.tiles.isEmpty)
         Divider()
@@ -44,8 +47,10 @@ struct PatchActions: View {
         Button { studio.holesVisible = true } label: {
             Label("Inspect holes…", systemImage: "circle.dashed")
         }.disabled(studio.tiles.isEmpty)
-        Button { studio.decapodVisible = true } label: {
-            Label("Build decapod…", systemImage: "seal")
+        if studio.family.isPenrose {
+            Button { studio.decapodVisible = true } label: {
+                Label("Build decapod…", systemImage: "seal")
+            }
         }
     }
 }
@@ -110,7 +115,7 @@ struct TransformSheet: View {
 
     private var explanation: String {
         if operation == .inflate {
-            return "The dashed outline shows the original patch scaled by φ. Whole tiles complete the rim, so some extend beyond the outline."
+            return "The dashed outline shows the original patch scaled by \(studio.family.scaleLabel). Whole tiles complete the rim, so some extend beyond the outline."
         }
         if operation == .scaled {
             return "The original patch is scaled by φ. Each long side becomes the diagonal of a thick rhomb. This replaces the rhomb board. Undo restores it."
@@ -122,11 +127,12 @@ struct TransformSheet: View {
 
     private func comparison(_ result: [Tile]) -> some View {
         let before = studio.tiles
-        let factor: CGFloat = operation != .convert ? (1 + sqrt(5.0)) / 2 : 1
+        let factor: CGFloat = operation != .convert ? studio.family.inflation : 1
+        let angle = studio.family.angle
         let style = studio.preferences.style
         let layer = layer
         return Canvas { context, size in
-            let rotation = CGAffineTransform(rotationAngle: .pi / 10)
+            let rotation = CGAffineTransform(rotationAngle: angle)
             var box = CGRect.null
             for (tiles, multiplier) in [(before, factor), (result, 1.0)] {
                 for tile in tiles {
@@ -140,7 +146,7 @@ struct TransformSheet: View {
             context.withCGContext { g in
                 g.translateBy(x: size.width/2 - box.midX * s, y: size.height/2 + box.midY * s)
                 g.scaleBy(x: s, y: -s)
-                g.rotate(by: .pi / 10)
+                g.rotate(by: angle)
                 if layer == 0 {
                     g.scaleBy(x: factor, y: factor)
                     TileArt.draw(before, in: g, scale: s * factor, marks: false, bars: false, style: style)

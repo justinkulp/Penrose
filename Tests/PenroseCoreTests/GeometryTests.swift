@@ -18,7 +18,7 @@ final class GeometryTests {
         let suite = GeometryTests()
         suite.cyclotomicCoordinates()
         suite.prototileWords()
-        for kind in Kind.allCases { suite.singleEdgeAttachments(kind) }
+        for kind in Kind.allCases where kind.family.isPenrose { suite.singleEdgeAttachments(kind) }
         suite.edgeToEdgeOnly()
         suite.nearlyCoincidentEdges()
         try suite.coordinatePersistence()
@@ -29,11 +29,13 @@ final class GeometryTests {
         suite.decapodChecks()
         try suite.transformations()
         try suite.cartwheelFillings()
+        try suite.otherChecks()
+        suite.newHoleChecks()
         print("Passed \(suite.count) geometry checks.")
     }
 
     func cyclotomicCoordinates() {
-        let e = Vertex.unit
+        let e = { Vertex.unit($0) }
         expect(e(0) == Vertex(1, 0, 0, 0))
         expect(e(4) == Vertex(-1, 1, -1, 1))
         expect(e(0) + e(2) + e(4) + e(6) + e(8) == .zero)
@@ -226,7 +228,7 @@ final class GeometryTests {
     }
 
     func transformations() throws {
-        let unit = Vertex.unit
+        let unit = { Vertex.unit($0) }
         for i in 0..<10 {
             let v = unit(i)
             expect(v.timesPhi == unit(i - 1) + unit(i + 1))
@@ -270,6 +272,7 @@ final class GeometryTests {
                 // A11 inverse cannot resolve an isolated kite or a Sun.
                 let sun = (0..<5).map { Tile(.kite, turn: $0 * 2) }
                 expect((try? TilingTransform.convert.apply(to: sun)) == nil)
+            default: expect(false)
             }
             for (op, base, offset) in [(TilingTransform.convert, converted, shift),
                                        (.inflate, expanded, shift.timesPhi)] {

@@ -15,8 +15,8 @@ struct BoardFolder: View {
             includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]).compactMap { url -> URL? in
                 guard let info = try? url.resourceValues(forKeys: keys),
                       info.isSymbolicLink != true, info.isPackage != true else { return nil }
-                if info.isDirectory == true { return url.appendingPathComponent("", isDirectory: true) }
-                return url.pathExtension.lowercased() == "json" ? url : nil
+                if info.isDirectory == true { return URL(fileURLWithPath: url.path, isDirectory: true).resolvingSymlinksInPath() }
+                return url.pathExtension.lowercased() == "json" ? url.resolvingSymlinksInPath() : nil
             }.sorted { a, b in
                 if a.hasDirectoryPath != b.hasDirectoryPath { return a.hasDirectoryPath }
                 return a.lastPathComponent.localizedStandardCompare(b.lastPathComponent) == .orderedAscending
@@ -56,7 +56,11 @@ private struct BoardBranch: View {
         DisclosureGroup(isExpanded: Binding(get: { expanded }, set: { show in
             if show { studio.expandedFolders.insert(url) } else { studio.expandedFolders.remove(url) }
         })) {
-            if expanded { AnyView(BoardFolder(folder: url, studio: studio)) }
+            if expanded {
+                AnyView(BoardFolder(folder: url, studio: studio))
+                    .padding(.leading, 14)
+                    .overlay(alignment: .leading) { Color.rule.frame(width: 1).padding(.leading, 5) }
+            }
         } label: {
             Label(url.lastPathComponent, systemImage: "folder")
                 .lineLimit(1).truncationMode(.middle).padding(.vertical, 4)
@@ -73,8 +77,8 @@ private struct BoardRow: View {
             Label(url.deletingPathExtension().lastPathComponent, systemImage: "doc")
                 .lineLimit(1).truncationMode(.middle)
                 .padding(7).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(studio.lastBoard == url ? Color.pine : Color.ink)
-                .background(studio.lastBoard == url ? Color.mist : (hovered ? Color.ink.opacity(0.05) : .clear), in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(studio.lastBoard?.path == url.path ? Color.pine : Color.ink)
+                .background(studio.lastBoard?.path == url.path ? Color.mist : (hovered ? Color.ink.opacity(0.05) : .clear), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovered = $0 }.help(url.path)

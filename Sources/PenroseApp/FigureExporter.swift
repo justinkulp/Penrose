@@ -15,9 +15,9 @@ enum FigureExporter {
         guard let first = tiles.first else { throw Failure("Place some tiles before exporting.") }
         // Translate on the lattice before projecting to avoid losing small
         // differences for a patch built far from the original board origin.
-        let shift = Vertex.zero - first.origin
+        let shift = Vertex.zero(order: first.origin.order) - first.origin
         let local = tiles.map { $0.translated(by: shift) }
-        let rotation = CGAffineTransform(rotationAngle: .pi / 10)
+        let rotation = CGAffineTransform(rotationAngle: first.kind.family.angle)
         var box = CGRect.null
         for tile in local {
             for vertex in tile.vertices {
@@ -34,7 +34,7 @@ enum FigureExporter {
         let transform = CGAffineTransform(translationX: page.midX - scale * box.midX,
                                           y: page.midY - scale * box.midY)
             .scaledBy(x: scale, y: scale)
-            .rotated(by: .pi / 10)
+            .rotated(by: first.kind.family.angle)
         let layers = TileArt.layers(local, scale: unit, marks: marks, bars: bars,
                                     style: style, defects: Patch(local))
         switch format {

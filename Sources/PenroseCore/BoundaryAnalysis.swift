@@ -33,8 +33,9 @@ public struct BoundaryAnalysis: Sendable {
         blockedEdges = blocked
         moves = unique
 
-        // Only pairwise contacts can introduce a new local violation.
-        var previous = Neighborhoods([])
+        // On the unmarked boards, two placements can invalidate a star
+        // only in combination with one or more existing neighbours.
+        var previous = Neighborhoods(tiles.first?.kind.family.isPenrose == false ? tiles : [])
         forcedConflict = unique.contains { tile in
             let conflict = previous.patch(near: tile.center).check(tile) != .legal
             previous.insert(tile)

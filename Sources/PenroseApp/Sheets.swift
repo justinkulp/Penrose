@@ -8,30 +8,30 @@ struct Inspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             HStack(spacing: 16) {
-                Miniature(tiles: [tile], normalized: true, style: style).frame(width: 74, height: 74)
+                Miniature(tiles: [tile], angle: tile.kind.family.isPenrose ? 18 : 0, normalized: true, style: style).frame(width: 74, height: 74)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(tile.kind.title + (tile.kind.family == .rhombs ? " rhomb" : ""))
                         .font(.title2.bold())
-                    Text("Rotation \(tile.turn * 36)°   ·   \(tile.kind.family == .rhombs ? "P3" : "P2")")
+                    Text("Rotation \(tile.turn * tile.kind.family.degrees)°   ·   \(tile.kind.family.title)")
                         .foregroundStyle(Color.quiet)
                 }
             }
             Divider()
-            Text("Vertices in the basis (1, ζ, ζ², ζ³),  ζ = exp(iπ/5)").font(.headline)
+            Text("Vertices in the basis (1, ζ, ζ², ζ³),  ζ = exp(iπ/\(tile.kind.family.order / 2))").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
                 GridRow {
                     Text("Vertex"); Text("Coefficients"); Text("Outgoing edge")
                 }.font(.caption.bold()).foregroundStyle(Color.quiet)
-                ForEach(0..<4) { i in
+                ForEach(tile.edges.indices, id: \.self) { i in
                     let edge = tile.edges[i]
                     GridRow {
-                        Text(["A","B","C","D"][i])
+                        Text(["A","B","C","D","E","F"][i])
                         Text(edge.a.coefficients.map(String.init).joined(separator: ", ")).monospaced()
-                        Text(edgeLabel(edge.tag))
+                        Text(tile.kind.family.isPenrose ? edgeLabel(edge.tag) : "\(edge.direction * tile.kind.family.degrees)°")
                     }
                 }
             }.textSelection(.enabled)
-            Text("Counterclockwise from A. Angles are relative to the lattice, drawn 18° above horizontal.")
+            Text("Counterclockwise from A. Angles are relative to the lattice, drawn \(tile.kind.family.isPenrose ? 18 : 0)° above horizontal.")
                 .font(.caption).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Copy coordinates") {
@@ -62,11 +62,11 @@ struct Guide: View {
             Text("Drag a tile to move it. Click to select it, then rotate or delete it. Right-click to inspect exact coordinates. Dragging a tile off the board cancels the move.")
             Divider()
             Text("Matching rules").font(.headline)
-            Text("Rhomb arrows must agree in direction and number. For kites and darts, solid dots (H) meet solid dots and rings (T) meet rings. Hiding these marks keeps the rules in force.")
+            Text("Rhomb arrows must agree in direction and number. For kites and darts, solid dots (H) meet solid dots and rings (T) meet rings. On 8- and 12-fold boards each corner must fit an allowed vertex star. Rings show incomplete stars. Solid dots show closed stars.")
             Text("Strict checks new contacts locally. A matched patch can still reach a dead end. Defect allows conflicting marks and shows them in red. Both modes reject overlaps and partial edge contacts.")
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {
-                shortcut("1 / 2", "Choose a tile", "P / E / H", "Place / Erase / Pan")
+                shortcut("1 / 2 / 3", "Choose a tile", "P / E / H", "Place / Erase / Pan")
                 shortcut("R / ⇧R", "Turn left / right", "Scroll / Tab", "Next fit")
                 shortcut("A / M", "Lines / Marks", "I", "Inspect selection")
                 shortcut("Space + drag", "Pan", "F", "Fit tiles")

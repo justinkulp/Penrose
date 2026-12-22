@@ -13,6 +13,7 @@ public struct Patch: Sendable {
     private let family: Family?
     private let shapes: [Shape]
     private let open: [Span: Edge]
+    private let stars: [Vertex: Star]
     private let heads: [Vertex: Bool]
     private let conflicts: Set<Vertex>
 
@@ -24,8 +25,12 @@ public struct Patch: Sendable {
         var heads = [Vertex: Bool]()
         var conflicts = Set<Vertex>()
         var badVertices = [Vertex]()
+        var stars = [Vertex: Star]()
         for shape in shapes {
-            for edge in shape.edges {
+            for (i, edge) in shape.edges.enumerated() {
+                if let family, !family.isPenrose {
+                    stars[edge.a, default: Star()].add(shape.edges, i)
+                }
                 if let previous = open.removeValue(forKey: Span(edge.b, edge.a)) {
                     if previous.tag != -edge.tag { badEdges.append(previous) }
                 } else {
@@ -41,6 +46,10 @@ public struct Patch: Sendable {
             }
         }
         self.open = open
+        if let family, !family.isPenrose {
+            for (vertex, star) in stars where !star.fits(family) { badVertices.append(vertex) }
+        }
+        self.stars = stars
         self.heads = heads
         self.conflicts = conflicts
         // Keep a stable traversal order when several edges are equally close.
@@ -54,7 +63,11 @@ public struct Patch: Sendable {
         let candidate = Shape(tile)
         if shapes.contains(where: { $0.blocks(candidate) }) { return .blocked }
 
-        for edge in candidate.edges {
+        for (i, edge) in candidate.edges.enumerated() {
+            if let family, !family.isPenrose, var star = stars[edge.a] {
+                star.add(candidate.edges, i)
+                if !star.fits(family) { return .mismatch }
+            }
             if let back = open[Span(edge.b, edge.a)], back.tag != -edge.tag {
                 return .mismatch
             }
@@ -72,11 +85,18 @@ public struct Patch: Sendable {
         var matches = [Tile]()
         var defects = [Tile]()
         let template = Tile(kind)
-        for (index, side) in template.edges.enumerated() {
+        let target = edge.reversed.direction
+        var seen = Set<Int>()
+        for side in template.edges {
             if strict && side.tag != -edge.tag { continue }
             if family == .kites && abs(side.tag) != abs(edge.tag) { continue }
-            let rotated = Tile(kind, turn: edge.direction + 5 - side.direction)
-            let snapped = rotated.translated(by: edge.b - rotated.vertices[index])
+            // The unmarked regular polygons have one fit per side. A
+            // rhombus has two distinct fits, related by reflection.
+            let turn = modulo(target - side.direction, kind.orientationCount)
+            guard seen.insert(turn).inserted else { continue }
+            let rotated = Tile(kind, turn: turn)
+            guard let join = rotated.edges.first(where: { $0.direction == target }) else { continue }
+            let snapped = rotated.translated(by: edge.b - join.a)
             switch check(snapped) {
             case .legal: matches.append(snapped)
             case .mismatch:
@@ -111,8 +131,7 @@ private struct Shape: Sendable {
     }
 
     func blocks(_ other: Shape) -> Bool {
-        // All tiles lie within φ of vertex 0. Two projections onto normals
-        // to the 0° and 72° axes give a cheap exact rejection for distant tiles.
+        // Two lattice projections give an exact rejection for distant tiles.
         let delta = edges[0].a - other.edges[0].a
         if delta.isDistant { return false }
         if hasPartialContact(edges, other.edges) || hasPartialContact(other.edges, edges) {

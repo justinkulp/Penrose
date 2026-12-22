@@ -62,13 +62,18 @@ struct PreferencePane: View {
         VStack(alignment: .leading, spacing: 14) {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
                 GridRow {
-                    Text("Thick rhombs and kites")
-                    ColorPicker("Thick rhombs and kites", selection: palette(.thick), supportsOpacity: false)
+                    Text("Thick, kite, square")
+                    ColorPicker("Thick, kite, square", selection: palette(.thick), supportsOpacity: false)
                         .labelsHidden()
                 }
                 GridRow {
-                    Text("Thin rhombs and darts")
-                    ColorPicker("Thin rhombs and darts", selection: palette(.thin), supportsOpacity: false)
+                    Text("Thin, dart, rhomb, triangle")
+                    ColorPicker("Thin, dart, rhomb, triangle", selection: palette(.thin), supportsOpacity: false)
+                        .labelsHidden()
+                }
+                GridRow {
+                    Text("Hexagon")
+                    ColorPicker("Hexagon", selection: palette(.hexagon), supportsOpacity: false)
                         .labelsHidden()
                 }
                 GridRow {
@@ -83,7 +88,7 @@ struct PreferencePane: View {
             }
             Divider()
             Toggle("Show dot grid", isOn: $preferences.dots)
-            Toggle("Monochrome Ammann lines", isOn: $preferences.style.monochromeBars)
+            Toggle("Monochrome lines", isOn: $preferences.style.monochromeBars)
             Divider()
             HStack {
                 Spacer()

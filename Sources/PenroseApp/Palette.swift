@@ -63,16 +63,19 @@ struct Palette: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             section("Tiles") {
-                Segment(options: Family.allCases.map(\.title), selected: studio.family == .rhombs ? 0 : 1) {
-                    studio.switchTo(Family.allCases[$0])
-                }
+                Picker("Tile family", selection: Binding(get: { studio.family }, set: { studio.switchTo($0) })) {
+                    ForEach(Family.allCases, id: \.self) { family in
+                        Text(family.title).tag(family)
+                    }
+                }.labelsHidden().pickerStyle(.menu).controlSize(.large)
+                    .frame(maxWidth: .infinity).accessibilityLabel("Tile family")
                 HStack(spacing: 10) {
                     ForEach(studio.family.kinds, id: \.self) { kind in choice(kind) }
                 }
                 HStack(spacing: 0) {
                     IconButton("rotate.left", "Rotate left  R") { studio.rotate(1) }
                     Spacer()
-                    Text(studio.selected == nil ? "Rotate 36°" : "Rotate tile")
+                    Text(studio.selected == nil ? "Rotate \(studio.family.degrees)°" : "Rotate tile")
                         .font(.system(size: 12.5, weight: .medium))
                     Spacer()
                     IconButton("rotate.right", "Rotate right  ⇧R") { studio.rotate(-1) }
@@ -85,14 +88,14 @@ struct Palette: View {
                 Segment(options: ["Strict", "Defect"], selected: doc.strict ? 0 : 1, active: doc.strict ? .pine : .warning) {
                     studio.set(\.strict, $0 == 0)
                 }
-                Text(doc.strict ? "New tiles must match every contact." : "Mismatched marks are allowed and highlighted in red.")
+                Text(matchingHint)
                     .font(.system(size: 12)).foregroundStyle(Color.quiet)
                     .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             rule
             section("Markings") {
-                flag(doc.family == .rhombs ? "Edge arrows" : "Vertex marks", flag: \.marks, key: "M")
-                flag("Ammann lines", flag: \.bars, key: "A")
+                flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: "M")
+                flag(doc.family.order == 12 ? "Edge directions" : "Ammann lines", flag: \.bars, key: "A")
             }
             Spacer(minLength: 10)
             Menu {
@@ -110,6 +113,11 @@ struct Palette: View {
         .padding(.horizontal, 19).padding(.vertical, 20)
     }
 
+    private var matchingHint: String {
+        if !doc.strict { return "Conflicts are allowed and highlighted in red." }
+        return doc.family.isPenrose ? "New tiles must match every contact." : "Each corner must fit an allowed vertex star."
+    }
+
     private var rule: some View { Color.rule.frame(height: 1).padding(.vertical, 15) }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -121,12 +129,12 @@ struct Palette: View {
 
     private func choice(_ kind: Kind) -> some View {
         let active = studio.brush == kind && studio.tool == .place
-        let number = kind == studio.family.kinds.first ? "1" : "2"
+        let number = String((studio.family.kinds.firstIndex(of: kind) ?? 0) + 1)
         return Button { studio.choose(kind) } label: {
             VStack(spacing: 3) {
-                Miniature(tiles: [Tile(kind, turn: active ? studio.turn : kind.initialTurn)], normalized: true, style: studio.preferences.style)
-                    .frame(height: 72)
-                Text(kind.title).font(.system(size: 12.5, weight: .semibold))
+                Miniature(tiles: [Tile(kind, turn: active ? studio.turn : kind.initialTurn)], angle: studio.family.isPenrose ? 18 : 0, normalized: true, style: studio.preferences.style)
+                    .frame(height: 72).padding(.horizontal, studio.family == .socolar ? 6 : 0)
+                Text(kind.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.83)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 6).padding(.bottom, 10)

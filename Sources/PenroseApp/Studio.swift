@@ -15,28 +15,49 @@ enum Tool: String, CaseIterable {
     }
 }
 
-// Both tabletops travel together, independently of the viewport.
+// All tabletops travel together, independently of the viewport.
 struct Workspace: Codable {
     var version = 1
     var family: Family = .rhombs
     var rhombs = Example.rosette.tiles(.rhombs)
     var kites = Example.sun.tiles(.kites)
+    // Missing boards in pre-0.6 files receive a starter patch on first use.
+    var octagonal: [Tile]?
+    var socolar: [Tile]?
+    var squareTriangle: [Tile]?
     var strict = true
     var marks = true
     var bars = false
 
+    func board(_ family: Family) -> [Tile]? {
+        switch family {
+        case .rhombs: return rhombs
+        case .kites: return kites
+        case .octagonal: return octagonal
+        case .socolar: return socolar
+        case .squareTriangle: return squareTriangle
+        }
+    }
+
     var tiles: [Tile] {
-        get { family == .rhombs ? rhombs : kites }
+        get { board(family) ?? [] }
         set {
-            if family == .rhombs { rhombs = newValue } else { kites = newValue }
+            if !family.isPenrose { version = 2 }
+            switch family {
+            case .rhombs: rhombs = newValue
+            case .kites: kites = newValue
+            case .octagonal: octagonal = newValue
+            case .socolar: socolar = newValue
+            case .squareTriangle: squareTriangle = newValue
+            }
         }
     }
 
     static func read(_ data: Data) throws -> Workspace {
         let doc = try JSONDecoder().decode(Workspace.self, from: data)
-        guard doc.version == 1 else { throw CocoaError(.fileReadUnknown) }
+        guard (1...2).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
         for family in Family.allCases {
-            let list = family == .rhombs ? doc.rhombs : doc.kites
+            guard let list = doc.board(family) else { continue }
             var nearby = [SIMD2<Int>: [Tile]]()
             for tile in list {
                 guard tile.kind.family == family else { throw CocoaError(.fileReadCorruptFile) }
@@ -195,6 +216,7 @@ struct Workspace: Codable {
         guard self.family != family else { return }
         var state = document
         state.family = family
+        if state.board(family) == nil { state.tiles = OtherTilings.example(family) }
         tool = .place
         apply(state, fit: true)
     }
@@ -229,7 +251,8 @@ struct Workspace: Codable {
 
     func rotate(_ step: Int) {
         if let canvas, canvas.rotateActive(step) { return }
-        turn = (turn + step + 10) % 10
+        let period = brush.orientationCount
+        turn = (turn + step + period) % period
         tool = .place
         canvas?.refreshBrush()
     }
@@ -275,6 +298,7 @@ struct Workspace: Codable {
 
     func browse(_ url: URL) {
         guard url.isFileURL else { return }
+        let url = url.resolvingSymlinksInPath()
         if folder != url { expandedFolders.removeAll() }
         folder = url
         showingBoards = true
@@ -287,6 +311,7 @@ struct Workspace: Codable {
     }
 
     private func remember(_ url: URL) {
+        let url = url.resolvingSymlinksInPath()
         lastBoard = url
         recent = [url] + recent.filter { $0 != url }.prefix(11)
         libraryRevision += 1
@@ -321,7 +346,7 @@ struct Workspace: Codable {
         panel.allowedContentTypes = [.json]
         panel.directoryURL = folder
         panel.nameFieldStringValue = "Penrose.json"
-        panel.title = "Save both boards"
+        panel.title = "Save all boards"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try saveBoard(url)
@@ -349,7 +374,7 @@ struct Workspace: Codable {
         do { try readBoard(url) } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn’t open this Penrose file"
-            alert.informativeText = "Choose a Penrose JSON file containing two boards with valid, non-overlapping tiles."
+            alert.informativeText = "Choose a Penrose JSON file with valid, non-overlapping tiles."
             alert.runModal()
         }
     }

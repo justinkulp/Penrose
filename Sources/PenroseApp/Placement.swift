@@ -23,22 +23,23 @@ extension Tile {
     }
 
     // Choose a lattice pivot once per prototile orientation. Changing from
-    // one local offset to the next telescopes exactly after ten turns.
+    // one local offset to the next telescopes exactly after a full turn.
     var pivot: Vertex {
         if kind.family == .rhombs && turn >= 5 {
             return Tile(kind, turn: turn - 5).pivot + Tile(kind, turn: turn).vertices[2]
         }
-        return Vertex.near(Tile(kind, turn: turn).center)
+        return Vertex.near(Tile(kind, turn: turn).center, order: kind.family.order)
     }
 
     func spun(_ step: Int) -> Tile {
-        let after = Tile(kind, turn: turn + step)
+        let n = kind.orientationCount
+        let after = Tile(kind, turn: (turn + step + n) % n)
         return after.translated(by: origin + pivot - after.pivot)
     }
 
     static func floating(_ kind: Kind, turn: Int, center: CGPoint) -> Tile {
         let shape = Tile(kind, turn: turn)
-        return shape.translated(by: .near(center - shape.center))
+        return shape.translated(by: .near(center - shape.center, order: kind.family.order))
     }
 }
 
@@ -57,7 +58,7 @@ struct Preview {
         if !free {
             let nearby = patch.boundary.compactMap { edge -> (Edge, CGFloat)? in
                 let d = edge.distance(to: p)
-                return d < 0.93 ? (edge, d) : nil
+                return d < 1.15 ? (edge, d) : nil
             }.sorted { $0.1 < $1.1 }
 
             let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }

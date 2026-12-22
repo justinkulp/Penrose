@@ -1,6 +1,6 @@
 # Penrose
 
-A native macOS tabletop for building Penrose patches tile by tile. The two boards retain their own arrangements when you switch between rhombs (P3) and kites and darts (P2).
+A native macOS tabletop for building tilings tile by tile. Use the menu under **Tiles** to switch among five independent boards. Each keeps its own patch.
 
 ## First moves
 
@@ -8,15 +8,15 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 
 | Action | Control |
 | --- | --- |
-| Pick a tile | 1 or 2, or click its picture |
+| Pick a tile | 1, 2 or 3, or click its picture |
 | Place, erase or pan | P, E or H |
 | Move a tile | Drag it. An invalid drop returns it to its starting position. |
-| Turn by 36° | R or ⇧R. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
+| Turn by 36°, 45° or 30° | R or ⇧R. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
 | Place freely | Hold Option to suspend snapping |
 | Remove a tile | Select it and press Delete, or right-click |
 | Inspect or copy exact coordinates | Right-click → Inspect, or select and press I |
 | Cancel a move or clear selection | Esc |
-| Toggle matching marks or Ammann lines | M or A |
+| Toggle markings or lines | M or A |
 | Pan | Space-drag or two-finger scroll away from placement choices |
 | Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press F to fit. |
 | Undo and redo | ⌘Z and ⇧⌘Z |
@@ -27,15 +27,15 @@ Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its sub
 
 Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile colors and outlines, hide the dot grid, or use monochrome Ammann lines. These preferences stay on this Mac.
 
-Both boards and marking settings restore on this Mac. Opening a file replaces both boards and can be undone. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
+The workspace and marking settings restore on this Mac. Opening a file replaces the entire workspace and can be undone. Older two-board files still open. The three additional boards start with a sample patch on first use. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
 
 Use **File → Export PDF** (⇧⌘E), **Export SVG** or the export icon to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
 ## Patch tools
 
-Use the Patch menu or the **Patch tools** button. Preview original, overlay and result before committing. Undo restores both boards.
+Use the Patch menu or the **Patch tools** button. Preview original, overlay and result before committing. Undo restores the previous workspace.
 
-- **Inflate by φ** enlarges the patch and subdivides it into unit tiles of the same family. The dashed overlay traces the original edges after scaling. Completing boundary tiles can extend the result beyond this outline.
+- **Inflate by φ** (Penrose) enlarges the patch and subdivides it into unit tiles of the same family. The dashed overlay traces the original edges after scaling. Completing boundary tiles can extend the result beyond this outline.
 - **Convert** maps rhombs to kites and darts at unit scale. Each thick rhomb yields a dart. Each single arrow becomes a kite axis. The inverse recovers a thick rhomb from each dart and a thin rhomb from each short side shared by two kites. It omits ambiguous unpaired half-kites on the rim.
 - **Convert to rhombs (×φ)** scales P2 first. Each long side becomes a thick rhomb diagonal, and each kite adds a thin rhomb. This works even on an isolated kite.
 
@@ -50,10 +50,24 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 ## Geometry
 
 - **Strict** checks each new contact. A locally legal patch can still reach a dead end. Switching to Strict keeps existing defects visible.
-- **Defect** permits disagreeing marks, shown in red. Both modes reject overlaps, T-junctions and partial edge contacts.
+- **Defect** permits disagreeing marks and incompatible vertex stars, shown in red. Both modes reject overlaps, T-junctions and partial edge contacts.
 - **P3** uses unit edges. Arrows agree in direction and multiplicity on a shared edge.
 - **P2** uses side lengths 1 and 1/φ. Solid H marks and open T marks must agree at every common vertex. For the line decoration see [Ammann lines, table 3.1 and figures 3.1–3.2](https://www.cs.williams.edu/~bailey/Mi98.pdf#page=32). The transverse dart segment bridges the notch.
-- **Coordinates** are four integers in the basis (1, ζ, ζ², ζ³), with ζ = exp(iπ/5). The first tile placed on an empty board defines the origin. Snapped joins use exact arithmetic. Free drops use a fine lattice of step φ⁻¹², so coefficients can be large. The view rotates the plane by 18°.
+- **Coordinates** are four integers in the basis (1, ζ, ζ², ζ³), with ζ = exp(2πi/n) for n = 10, 8 or 12. The first tile placed on an empty board sets the origin. Snaps and incidence tests use exact arithmetic. Free drops use a fine lattice, so coefficients can be large. The Penrose boards rotate the display by 18°.
+
+## 8-fold and 12-fold boards
+
+| Family | Unit-edge tiles | Turn | Inflation |
+| --- | --- | --- | --- |
+| Ammann–Beenker | Square, 45° rhomb | 45° | 1 + √2 |
+| Socolar | Square, 30° rhomb, regular hexagon | 30° | 2 + √3 |
+| Square–triangle | Square, equilateral triangle | 30° | 2 + √3 |
+
+**Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings. On the octagonal board, the [Ammann lines overlay](https://doi.org/10.1088/1674-1056/ac5981) extends square diagonals along collinear edges until a gap. The 12-fold boards use **Edge directions**, with one color for each unoriented axis.
+
+The sample patches and inflation for Ammann–Beenker and Socolar use [projection windows](https://arxiv.org/abs/2207.05552). Inflation needs a common window translation for the starting vertices. The app reports when it cannot find one. Window tests use floating-point arithmetic, while tile geometry remains exact. Square–triangle uses the [Stampfli wheel construction](https://softqc.wordpress.com/quasicrystals/) with a consistent wheel orientation.
+
+Forced moves, holes, undo, saved workspaces and figure export work across all five boards. Conversion is between P2 and P3. The decapod builder creates P3 patches.
 
 ## Local development
 

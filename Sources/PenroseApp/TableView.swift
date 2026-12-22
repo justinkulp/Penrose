@@ -12,7 +12,7 @@ struct CanvasHost: NSViewRepresentable {
     private let studio: Studio
     private(set) var scale: CGFloat = 100
     private var focus: CGPoint = .zero
-    private let angle: CGFloat = .pi / 10
+    private var angle: CGFloat { studio.family.angle }
     private var automaticFit = true
     private var track: NSTrackingArea?
     private var space = false
@@ -148,7 +148,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func index(at p: CGPoint) -> Int? {
-        studio.tiles.lastIndex { tile in length(tile.origin.point - p) < 1.7 && tile.path.contains(p) }
+        studio.tiles.lastIndex { tile in length(tile.origin.point - p) < 2.1 && tile.path.contains(p) }
     }
 
     private func hover(_ at: CGPoint, preserve: Bool = false) {
@@ -179,7 +179,7 @@ struct CanvasHost: NSViewRepresentable {
         let center = p + (moving?.offset ?? .zero)
         // A dart's center is very near its notch. Dropping onto a tile
         // should reject the move, not jump to a different adjacent slot.
-        let overTile = moving?.rest.contains { length($0.origin.point - center) < 1.7 && $0.path.contains(center) } ?? false
+        let overTile = moving?.rest.contains { length($0.origin.point - center) < 2.1 && $0.path.contains(center) } ?? false
         var proposal = Preview(point: center, scale: scale, patch: table,
                                kind: kind, turn: moving?.turn ?? studio.turn,
                                strict: studio.document.strict, dragging: moving != nil,
@@ -203,13 +203,13 @@ struct CanvasHost: NSViewRepresentable {
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
-            status(allowed ? "Mismatched marks  ·  Click to place  ·  \(cycleKeys)" : "Marks must agree in Strict mode", error: true)
+            status(allowed ? "Local mismatch  ·  Click to place  ·  \(cycleKeys)" : "Incompatible in Strict mode", error: true)
         } else if proposal.edge != nil {
             let n = proposal.choices.count
             if n == 1 {
                 status("\(tile.kind.title)  ·  Only local fit")
             } else if studio.document.strict {
-                let names = proposal.choices.map { $0.kind.title }.joined(separator: " or ")
+                let names = choiceLabels(proposal).joined(separator: " or ")
                 status("\(names)  ·  \(cycleKeys) to switch")
             } else {
                 status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  \(cycleKeys) to cycle")
@@ -233,7 +233,7 @@ struct CanvasHost: NSViewRepresentable {
     @discardableResult
     func rotateActive(_ step: Int) -> Bool {
         if let move = moving {
-            moving?.turn = (move.turn + step + 10) % 10
+            moving?.turn = (move.turn + step + studio.family.order) % studio.family.order
             refreshBrush()
             return true
         }
@@ -445,6 +445,7 @@ struct CanvasHost: NSViewRepresentable {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "1": studio.choose(studio.family.kinds[0])
             case "2": studio.choose(studio.family.kinds[1])
+            case "3": if studio.family.kinds.count > 2 { studio.choose(studio.family.kinds[2]) }
             case "r": studio.rotate(step)
             case "p": studio.use(.place)
             case "e": studio.use(.erase)
@@ -480,8 +481,8 @@ struct CanvasHost: NSViewRepresentable {
         if let i {
             item("Inspect \(studio.tiles[i].kind.title)…", #selector(inspect))
             menu.addItem(.separator())
-            item("Rotate Left 36°", #selector(left))
-            item("Rotate Right 36°", #selector(right))
+            item("Rotate Left \(studio.family.degrees)°", #selector(left))
+            item("Rotate Right \(studio.family.degrees)°", #selector(right))
             menu.addItem(.separator())
             item("Remove Tile", #selector(removeTile))
         } else {
@@ -497,10 +498,17 @@ struct CanvasHost: NSViewRepresentable {
 
     // Name the fits right at the cursor. The pill slides to the other side
     // of the edge when necessary to keep the preview visible.
+    private func choiceLabels(_ proposal: Preview) -> [String] {
+        proposal.choices.map { tile in
+            let repeated = proposal.choices.filter { $0.kind == tile.kind }.count > 1
+            return tile.kind.title + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
+        }
+    }
+
     private func drawChoices(at p: CGPoint, _ proposal: Preview) {
         let labels: [String]
         if let tile = proposal.tile {
-            labels = studio.document.strict ? proposal.choices.map { $0.kind.title } :
+            labels = studio.document.strict ? choiceLabels(proposal) :
                 ["\(tile.kind.title)   \(proposal.index + 1) / \(proposal.choices.count)"]
         } else {
             labels = ["No fit"]

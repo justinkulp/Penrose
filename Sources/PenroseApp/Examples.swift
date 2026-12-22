@@ -2,23 +2,53 @@ import Foundation
 import PenroseCore
 
 extension Family {
-    var kinds: [Kind] { self == .rhombs ? [.thick, .thin] : [.kite, .dart] }
-    var title: String { self == .rhombs ? "Rhombs" : "Kites & darts" }
+    var kinds: [Kind] { Kind.allCases.filter { $0.family == self } }
+    var title: String {
+        switch self {
+        case .rhombs: return "Penrose · Rhombs"
+        case .kites: return "Penrose · Kites & darts"
+        case .octagonal: return "8 · Ammann–Beenker"
+        case .socolar: return "12 · Socolar"
+        case .squareTriangle: return "12 · Square–triangle"
+        }
+    }
+    var degrees: Int { 360 / order }
+    var angle: CGFloat { isPenrose ? .pi / 10 : 0 }
+    var scaleLabel: String { isPenrose ? "φ" : (order == 8 ? "1 + √2" : "2 + √3") }
+    var inflation: CGFloat { isPenrose ? (1 + sqrt(5.0))/2 : (order == 8 ? 1 + sqrt(2.0) : 2 + sqrt(3.0)) }
 }
 
 extension Kind {
-    var title: String { rawValue.capitalized }
-    var initialTurn: Int { self == .thin ? 0 : 1 }
+    var title: String {
+        switch self {
+        case .octSquare, .dodecSquare, .triSquare: return "Square"
+        case .octRhomb, .dodecRhomb: return "Rhomb"
+        default: return rawValue.capitalized
+        }
+    }
+    var initialTurn: Int { self == .thin || !family.isPenrose ? 0 : 1 }
 }
 
 enum Example: String, CaseIterable {
     case rosette = "Rosette", star = "Star", sun = "Sun", decagon = "Decagon"
 
+    case patch = "Sample patch", wheel = "Wheel"
+
     static func choices(_ family: Family) -> [Example] {
-        family == .rhombs ? [.rosette, .star, .decagon] : [.sun, .star]
+        if !family.isPenrose { return [.patch, .wheel] }
+        return family == .rhombs ? [.rosette, .star, .decagon] : [.sun, .star]
     }
 
     func tiles(_ family: Family) -> [Tile] {
+        if !family.isPenrose {
+            guard self == .wheel else { return OtherTilings.example(family) }
+            switch family {
+            case .octagonal: return (0..<8).map { Tile(.octRhomb, turn: $0) }
+            case .socolar:
+                return [0, 4, 8].flatMap { [Tile(.dodecRhomb, turn: $0), Tile(.dodecSquare, turn: $0 + 1)] }
+            default: return stride(from: 0, to: 12, by: 2).map { Tile(.triangle, turn: $0) }
+            }
+        }
         let rotations = [1, 3, 5, 7, 9]
         if family == .kites {
             return rotations.map { Tile(self == .sun ? .kite : .dart, turn: $0) }

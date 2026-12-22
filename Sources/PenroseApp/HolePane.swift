@@ -93,7 +93,7 @@ struct HolePane: View {
         let tiles = studio.tiles, style = studio.preferences.style
         let answer = answer
         return Canvas { context, size in
-            let angle = CGFloat.pi / 10
+            let angle = studio.family.angle
             let rotation = CGAffineTransform(rotationAngle: angle)
             let points = hole.edges.map { $0.a.point }
             var box = CGRect.null
