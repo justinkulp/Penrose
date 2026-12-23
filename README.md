@@ -1,6 +1,22 @@
 # Penrose
 
-A native macOS tabletop for building tilings tile by tile. Use the menu under **Tiles** to switch among five independent boards. Each keeps its own patch.
+Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. The **Tiles** menu switches between five boards. Each keeps its own patch.
+
+[Install](#install) · [First moves](#first-moves) · [Patch tools](#patch-tools) · [Ammann lines](#ammann-lines) · [Build from source](#local-development)
+
+![Penrose in Strict mode with a 35-tile patch of gold and teal rhombs and matching edge arrows](Docs/Images/tabletop.png)
+
+## Install
+
+Penrose runs on **macOS 14 or later**, on Apple silicon and Intel Macs.
+
+1. In this repository’s **Releases**, download the Penrose app ZIP under **Assets**. If no app is available yet, [build from source](#local-development).
+2. Unzip the download, move **Penrose.app** to **Applications** and double-click it.
+3. Penrose uses an ad-hoc signature and has no Apple notarization. If Apple says it cannot verify Penrose, click **Done**. Only if you trust the download and are sure it’s intact, go to **System Settings → Privacy & Security**, find Penrose, choose **Open Anyway** and confirm. [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445) explains the warnings.
+
+### Updates
+
+In builds with updates enabled, choose **Penrose → Check for Updates…**. Under **Penrose → Settings → Updates**, you can enable automatic checks and separately opt in to automatic installation. For older or local builds, quit Penrose and replace the app in **Applications** with a new release.
 
 ## First moves
 
@@ -69,6 +85,10 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 Press **A** to show or hide the overlay. On Ammann–Beenker and Socolar, click the line name in **Markings** to choose the pattern. Each board remembers its choice in the saved file. Both vector formats use the visible pattern.
 
+| Ammann–Beenker | Socolar |
+| --- | --- |
+| ![Four families of lines crossing squares and rhombs](Docs/Images/octagonal.png) | ![Six families of lines crossing hexagons, squares and rhombs](Docs/Images/socolar.png) |
+
 | Refined A1 grid | Directions | Spacings for unit edges |
 | --- | --- | --- |
 | [Ammann–Beenker, Fig. 11](https://arxiv.org/pdf/1608.08215#page=17) | 4 | 1/√2 and 1 |
@@ -84,7 +104,7 @@ Forced moves, holes, undo, saved workspaces and figure export work across all fi
 
 ## Local development
 
-The project uses Swift Package Manager with AppKit, SwiftUI and Core Graphics. There are no external packages. Target macOS 14 or later. Tested on Apple silicon with the Swift 6.3.3 command-line tools.
+Use Xcode or the Command Line Tools. Tested with Swift 6.3.3. From the project folder, run the checks and build a local app with Swift Package Manager. The default build requires no external packages.
 
 ```sh
 swift run PenroseChecks
@@ -95,7 +115,7 @@ open Penrose.app
 
 - The independent geometry suite is an executable so it also runs on a Command Line Tools installation without XCTest.
 - The debug UI check opens a temporary window, uses a separate in-memory document and saves app snapshots in `.build/`. It exercises the event handlers, matching rules, transformations and JSON round trips.
-- The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. The planned distribution channel is GitHub Releases. Builds use ad-hoc signing without Apple notarization, so macOS may display a [first-open warning](https://support.apple.com/en-us/102445).
+- The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. See the [release guide](RELEASING.md) for universal builds, GitHub Releases and optional Sparkle updates.
 - To regenerate the checked-in icon, run `swift Scripts/Icon.swift`.
 
 `Sources/PenroseCore` holds the lattice and matching engine. `Sources/PenroseApp` holds the window, gestures, rendering, examples and document state. See [AGENTS.md](AGENTS.md) for conventions and contributor guidance.

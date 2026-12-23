@@ -36,11 +36,14 @@ import PenroseCore
 
 struct PreferencePane: View {
     @ObservedObject var preferences: Preferences
+    @ObservedObject var updates: Updates
 
     var body: some View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             appearance.tabItem { Label("Appearance", systemImage: "paintpalette") }
+            UpdatePane(updates: updates)
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
         }
         .frame(width: 440)
         .foregroundStyle(Color.ink)

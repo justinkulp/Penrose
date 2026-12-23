@@ -1,0 +1,5 @@
+Penrose 0.7.0
+
+• See the installed version and release notes in Settings → Updates.
+• GitHub release builds can check for new versions. Automatic checks and installation are separate options, both off by default.
+• Saved boards and drawing preferences keep their existing formats.

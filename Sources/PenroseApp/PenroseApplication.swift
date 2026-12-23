@@ -4,6 +4,8 @@ import PenroseCore
 @main struct PenroseApplication: App {
     @StateObject private var studio = Studio(restore: !CommandLine.arguments.contains("--check-ui"))
 
+    @StateObject private var updates = Updates()
+
     var body: some Scene {
         Window("Penrose", id: "table") {
             Workbench(studio: studio)
@@ -24,9 +26,16 @@ import PenroseCore
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 740)
-        .commands { TableCommands(studio: studio) }
+        .commands {
+            TableCommands(studio: studio)
+            #if PENROSE_SPARKLE
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…", action: updates.check).disabled(!updates.canCheck)
+            }
+            #endif
+        }
         Settings {
-            PreferencePane(preferences: studio.preferences)
+            PreferencePane(preferences: studio.preferences, updates: updates)
                 .preferredColorScheme(.light).tint(.pine)
         }
     }

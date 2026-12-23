@@ -6,3 +6,8 @@ xcuserdata/
 *.app/
 *.dmg
 *.zip
+dist/
+*.key
+*.pem
+*.p12
+.env
