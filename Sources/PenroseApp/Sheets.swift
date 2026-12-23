@@ -63,6 +63,7 @@ struct Guide: View {
             Divider()
             Text("Matching rules").font(.headline)
             Text("Rhomb arrows must agree in direction and number. For kites and darts, solid dots (H) meet solid dots and rings (T) meet rings. On 8- and 12-fold boards each corner must fit an allowed vertex star. Rings show incomplete stars. Solid dots show closed stars.")
+            Text("Press A for lines. On Ammann–Beenker and Socolar, click the line name to choose the Boyle–Steinhardt A1 grid. Each connected patch needs a common grid, which can change as you add tiles.")
             Text("Strict checks new contacts locally. A matched patch can still reach a dead end. Defect allows conflicting marks and shows them in red. Both modes reject overlaps and partial edge contacts.")
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {

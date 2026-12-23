@@ -11,7 +11,7 @@ enum FigureExporter {
         init(_ message: String) { errorDescription = message }
     }
 
-    static func data(_ tiles: [Tile], format: Format, marks: Bool, bars: Bool, style: TileStyle) throws -> Data {
+    static func data(_ tiles: [Tile], format: Format, marks: Bool, bars: Bool, style: TileStyle, refined: Bool = true) throws -> Data {
         guard let first = tiles.first else { throw Failure("Place some tiles before exporting.") }
         // Translate on the lattice before projecting to avoid losing small
         // differences for a patch built far from the original board origin.
@@ -36,7 +36,7 @@ enum FigureExporter {
             .scaledBy(x: scale, y: scale)
             .rotated(by: first.kind.family.angle)
         let layers = TileArt.layers(local, scale: unit, marks: marks, bars: bars,
-                                    style: style, defects: Patch(local))
+                                    style: style, defects: Patch(local), refined: refined)
         switch format {
         case .pdf: return try pdf(layers, page: page, transform: transform)
         case .svg: return svg(layers, page: page, transform: transform, scale: scale)

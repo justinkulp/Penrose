@@ -95,7 +95,12 @@ struct Palette: View {
             rule
             section("Markings") {
                 flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: "M")
-                flag(doc.family.order == 12 ? "Edge directions" : "Ammann lines", flag: \.bars, key: "A")
+                flag(lineTitle, flag: \.bars, key: "A")
+                if let grid = studio.displayedGrid, grid.unresolvedCount > 0 {
+                    Label("No grid for \(grid.unresolvedCount) tiles", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(Color.warning)
+                        .help("This component does not fit a single projection window. Locally legal moves are still allowed.")
+                }
             }
             Spacer(minLength: 10)
             Menu {
@@ -152,9 +157,34 @@ struct Palette: View {
         .help("Choose \(kind.title)  \(number)")
     }
 
+    private var alternative: String { doc.family == .octagonal ? "Square diagonals" : "Edge directions" }
+    private var lineTitle: String {
+        doc.refined || doc.family.isPenrose ? "Ammann lines" : alternative
+    }
+
+    private var lineMenu: some View {
+        Menu {
+            Picker("Line pattern", selection: Binding(get: { doc.refined }, set: { value in
+                studio.set(\.refined, value)
+                if !doc.bars { studio.set(\.bars, true) }
+            })) {
+                Text("Ammann lines · Boyle–Steinhardt A1").tag(true)
+                Text(alternative).tag(false)
+            }.pickerStyle(.inline)
+        } label: {
+            Text(lineTitle).font(.system(size: 13))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Choose the Boyle–Steinhardt A1 grid or " + alternative.lowercased())
+    }
+
     private func flag(_ title: String, flag: WritableKeyPath<Workspace, Bool>, key: String) -> some View {
         HStack(spacing: 7) {
-            Text(title).font(.system(size: 13))
+            if key == "A" && (doc.family == .octagonal || doc.family == .socolar) {
+                lineMenu
+            } else {
+                Text(title).font(.system(size: 13))
+            }
             Spacer()
             Text(key).font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color.quiet).frame(width: 17, height: 17)

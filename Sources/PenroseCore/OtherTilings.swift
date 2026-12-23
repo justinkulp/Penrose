@@ -120,6 +120,13 @@ public enum OtherTilings {
         return children
     }
 
+    /// Keep the inflation and drawing conventions for the two embeddings
+    /// and the two Socolar residues in one place.
+    static func gridPhase(_ tiles: [Tile]) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
+        guard !tiles.isEmpty, let cut = Cut.fitting(tiles) else { return nil }
+        return (cut.origin, CGFloat(cut.phase.x), CGFloat(cut.phase.y), cut.m, cut.n)
+    }
+
     private typealias Point = SIMD2<Double>
     private static func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x + a.y * b.y }
 

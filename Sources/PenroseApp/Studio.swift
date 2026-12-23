@@ -28,6 +28,30 @@ struct Workspace: Codable {
     var strict = true
     var marks = true
     var bars = false
+    // Per-board choice. Absent in older documents, which use A1 by default.
+    private var octagonalA1: Bool?
+    private var socolarA1: Bool?
+    var refined: Bool {
+        get {
+            switch family {
+            case .octagonal: return octagonalA1 ?? true
+            case .socolar: return socolarA1 ?? true
+            default: return false
+            }
+        }
+        set {
+            if family == .octagonal { octagonalA1 = newValue }
+            if family == .socolar { socolarA1 = newValue }
+        }
+    }
+
+    mutating func copyDisplay(from other: Workspace) {
+        marks = other.marks
+        bars = other.bars
+        strict = other.strict
+        octagonalA1 = other.octagonalA1
+        socolarA1 = other.socolarA1
+    }
 
     func board(_ family: Family) -> [Tile]? {
         switch family {
@@ -126,6 +150,12 @@ struct Workspace: Codable {
 
     var family: Family { document.family }
     var tiles: [Tile] { document.tiles }
+    private var savedGrid: AmmannGrid?
+    var displayedGrid: AmmannGrid? {
+        guard document.bars, document.refined else { return nil }
+        if savedGrid == nil { savedGrid = AmmannGrid(tiles) }
+        return savedGrid
+    }
     var selected: Tile? {
         guard let i = selection, tiles.indices.contains(i) else { return nil }
         return tiles[i]
@@ -160,6 +190,7 @@ struct Workspace: Codable {
     private func apply(_ state: Workspace, fit: Bool) {
         let changedFamily = state.family != family
         selection = nil
+        savedGrid = nil
         document = state
         patch = Patch(state.tiles)
         if analysis != nil { showAnalysis(true) }
@@ -192,9 +223,7 @@ struct Workspace: Codable {
     private func restore(_ change: Change) {
         var state = change.state
         if !change.file {
-            state.marks = document.marks
-            state.bars = document.bars
-            state.strict = document.strict
+            state.copyDisplay(from: document)
         }
         if change.file { lastBoard = change.source }
         apply(state, fit: change.fit)
@@ -336,7 +365,7 @@ struct Workspace: Codable {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data = try FigureExporter.data(tiles, format: format, marks: document.marks,
-                                               bars: document.bars, style: preferences.style)
+                                               bars: document.bars, style: preferences.style, refined: document.refined)
             try data.write(to: url, options: .atomic)
         } catch { NSAlert(error: error).runModal() }
     }

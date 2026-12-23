@@ -162,7 +162,38 @@ import PenroseCore
         studio.switchTo(family)
         let sample = studio.tiles
         require(sample.count > 20 && studio.patch.mismatchedVertices.isEmpty, "Example " + family.title)
-        studio.set(\.bars, family == .octagonal)
+        studio.set(\.bars, true)
+        let usesA1 = family != .squareTriangle
+        require(studio.document.refined == usesA1, "Line default · " + family.title)
+        if usesA1 {
+            require(studio.displayedGrid?.unresolvedCount == 0, "Grid fits · " + family.title)
+            let style = studio.preferences.style
+            func ink(_ refined: Bool, _ bars: Bool) -> [TileArt.Layer] {
+                TileArt.layers(sample, scale: 100, marks: false, bars: bars, style: style, refined: refined)
+            }
+            let layers = ink(true, true).filter { $0.id.hasPrefix("ammann-") }
+            require(layers.count == family.order / 2, "All A1 directions · " + family.title)
+            var segments = 0
+            for layer in layers {
+                layer.path.applyWithBlock { if $0.pointee.type == .addLineToPoint { segments += 1 } }
+            }
+            require(segments == studio.displayedGrid?.segments.joined().count,
+                    "Every clipped segment drawn · " + family.title)
+            require(!ink(true, false).contains { $0.id.hasPrefix("ammann-") }, "Hide grid")
+            studio.set(\.refined, false)
+            let restored = try? Workspace.read(JSONEncoder().encode(studio.document))
+            require(restored?.refined == false && studio.displayedGrid == nil,
+                    "Retain alternate overlay · " + family.title)
+            if family == .socolar {
+                require(ink(false, true).filter { $0.id.hasPrefix("direction-") }.count == 6,
+                        "Six original edge directions")
+            } else {
+                require(ink(false, true).filter { $0.id.hasPrefix("ammann-") }.count == 4,
+                        "Original square diagonals")
+            }
+            studio.set(\.refined, true)
+            require(studio.tiles == sample, "Overlay changes preserve tiles")
+        }
         snapshot(family.rawValue)
         for example in Example.choices(family) {
             let tiles = example.tiles(family)
@@ -268,6 +299,14 @@ import PenroseCore
                     pdf.range(of: Data("/Subtype /Image".utf8)) == nil, "Vector PDF · " + family.title)
             let parsed = try XMLDocument(data: svg, options: [])
             let source = String(decoding: svg, as: UTF8.self)
+            if family == .octagonal || family == .socolar {
+                for axis in 0..<(family.order / 2) {
+                    require(source.contains("id=\"ammann-\(axis)\""), "Export A1 family \(axis + 1)")
+                }
+                let alternate = try FigureExporter.data(tiles, format: .svg, marks: true, bars: true,
+                                                          style: TileStyle(), refined: false)
+                require(alternate != svg, "Export original grid · " + family.title)
+            }
             require(parsed.rootElement()?.localName == "svg" && source.contains("<path") &&
                     !source.contains("<image") && !source.contains("nan"), "Vector SVG · " + family.title)
         }

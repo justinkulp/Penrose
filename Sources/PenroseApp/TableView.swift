@@ -25,6 +25,8 @@ struct CanvasHost: NSViewRepresentable {
     private var hoverIndex: Int?
     private(set) var preview: Preview?
     private var verdict: Verdict = .legal
+    private var previewLines: (tile: Tile, index: Int?, board: [[AmmannGrid.Segment]], ghost: [AmmannGrid.Segment])?
+    private var liftedLines: [[AmmannGrid.Segment]]?
 
     private struct Move {
         var index: Int
@@ -133,6 +135,8 @@ struct CanvasHost: NSViewRepresentable {
         pointer = nil
         lifted = nil
         moving = nil
+        previewLines = nil
+        liftedLines = nil
         hoverIndex = nil
         panning = false
         space = false
@@ -192,6 +196,29 @@ struct CanvasHost: NSViewRepresentable {
         describe()
     }
 
+    // A new contact can resolve an ambiguous phase. Preview the same
+    // connected patch, in the same order, as a click would commit.
+    private func fitPreview(_ tile: Tile) {
+        let index = moving?.index
+        if previewLines?.tile == tile && previewLines?.index == index { return }
+        var patch = studio.tiles
+        if let index { patch[index] = tile } else { patch.append(tile) }
+        var pieces = AmmannGrid(patch).segments
+        let ghost = pieces.remove(at: index ?? (pieces.count - 1))
+        previewLines = (tile, index, pieces, ghost)
+    }
+
+    private func visibleGrid() -> [[AmmannGrid.Segment]]? {
+        guard studio.document.bars && studio.document.refined else { return nil }
+        if let proposal = preview, proposal.edge != nil, let tile = proposal.tile, allowed {
+            fitPreview(tile)
+            if let lines = previewLines, !lines.ghost.isEmpty { return lines.board }
+        }
+        guard let moving else { return studio.displayedGrid?.segments }
+        if liftedLines == nil { liftedLines = AmmannGrid(moving.rest).segments }
+        return liftedLines
+    }
+
     private func describe() {
         guard let proposal = preview, let tile = proposal.tile else {
             verdict = .blocked
@@ -205,6 +232,13 @@ struct CanvasHost: NSViewRepresentable {
         } else if verdict == .mismatch {
             status(allowed ? "Local mismatch  ·  Click to place  ·  \(cycleKeys)" : "Incompatible in Strict mode", error: true)
         } else if proposal.edge != nil {
+            if studio.document.bars && studio.document.refined {
+                fitPreview(tile)
+                if previewLines?.ghost.isEmpty == true {
+                    status("Local fit  ·  No common Ammann grid", error: true)
+                    return
+                }
+            }
             let n = proposal.choices.count
             if n == 1 {
                 status("\(tile.kind.title)  ·  Only local fit")
@@ -310,6 +344,7 @@ struct CanvasHost: NSViewRepresentable {
             lifted = nil
             press = nil
             moving = nil
+            liftedLines = nil
             panning = false
             needsDisplay = true
         }
@@ -565,7 +600,9 @@ struct CanvasHost: NSViewRepresentable {
         c.rotate(by: angle)
         let visible = moving?.rest ?? studio.tiles
         let flags = studio.document
-        TileArt.draw(visible, in: c, scale: scale, marks: flags.marks, bars: flags.bars, style: studio.preferences.style)
+        let lines = visibleGrid()
+        TileArt.draw(visible, in: c, scale: scale, marks: flags.marks, bars: flags.bars,
+                     style: studio.preferences.style, refined: flags.refined, grid: lines)
         let red = NSColor(srgbRed: 0.84, green: 0.17, blue: 0.20, alpha: 1)
         let good = NSColor(srgbRed: 0.00, green: 0.38, blue: 0.37, alpha: 1)
         c.setLineJoin(.round)
@@ -618,7 +655,9 @@ struct CanvasHost: NSViewRepresentable {
                 c.saveGState()
                 c.setAlpha(allowed ? 0.56 : 0.26)
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars, style: studio.preferences.style)
+                let ghost = lines != nil && proposal.edge != nil ? [allowed ? (previewLines?.ghost ?? []) : []] : nil
+                TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars,
+                             style: studio.preferences.style, refined: flags.refined, grid: ghost)
                 c.endTransparencyLayer()
                 c.restoreGState()
                 c.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])

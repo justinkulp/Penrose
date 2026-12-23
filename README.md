@@ -63,7 +63,20 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 | Socolar | Square, 30° rhomb, regular hexagon | 30° | 2 + √3 |
 | Square–triangle | Square, equilateral triangle | 30° | 2 + √3 |
 
-**Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings. On the octagonal board, the [Ammann lines overlay](https://doi.org/10.1088/1674-1056/ac5981) extends square diagonals along collinear edges until a gap. The 12-fold boards use **Edge directions**, with one color for each unoriented axis.
+**Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings.
+
+### Ammann lines
+
+Press **A** to show or hide the overlay. On Ammann–Beenker and Socolar, click the line name in **Markings** to choose the pattern. Each board remembers its choice in the saved file. Both vector formats use the visible pattern.
+
+| Refined A1 grid | Directions | Spacings for unit edges |
+| --- | --- | --- |
+| [Ammann–Beenker, Fig. 11](https://arxiv.org/pdf/1608.08215#page=17) | 4 | 1/√2 and 1 |
+| [Ammann–Socolar, Fig. 28](https://arxiv.org/pdf/1608.08215#page=20) | 6 | (3 − √3)/2 and √3/2 |
+
+The default grids use the refinement in [Boyle and Steinhardt, §IV B](https://arxiv.org/abs/1608.08215). Penrose fits one projection phase per connected component and clips the grid at its boundaries and holes. Several phases can fit a finite patch. A new tile can therefore move some bars. If no common phase fits a component, the app leaves its bars off and reports the number of affected tiles. **Strict** still checks local vertex stars.
+
+The alternative octagonal [square diagonals](https://doi.org/10.1088/1674-1056/ac5981) continue along collinear edges. On Socolar, **Edge directions** colors the six edge axes. The separate Stampfli square–triangle board keeps this edge overlay. Its tiles do not correspond to the 12-fold A1 grid.
 
 The sample patches and inflation for Ammann–Beenker and Socolar use [projection windows](https://arxiv.org/abs/2207.05552). Inflation needs a common window translation for the starting vertices. The app reports when it cannot find one. Window tests use floating-point arithmetic, while tile geometry remains exact. Square–triangle uses the [Stampfli wheel construction](https://softqc.wordpress.com/quasicrystals/) with a consistent wheel orientation.
 

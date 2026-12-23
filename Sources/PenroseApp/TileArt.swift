@@ -98,17 +98,22 @@ enum TileArt {
 
     static func draw(_ tiles: [Tile], in context: CGContext, scale: CGFloat,
                      marks: Bool, bars: Bool, fill: Bool = true,
-                     style: TileStyle = TileStyle()) {
+                     style: TileStyle = TileStyle(), refined: Bool = true,
+                     grid: [[AmmannGrid.Segment]]? = nil) {
         context.saveGState()
         defer { context.restoreGState() }
-        for layer in layers(tiles, scale: scale, marks: marks, bars: bars, fill: fill, style: style) {
+        for layer in layers(tiles, scale: scale, marks: marks, bars: bars, fill: fill,
+                            style: style, refined: refined, grid: grid) {
             layer.paint(in: context)
         }
     }
 
     static func layers(_ tiles: [Tile], scale: CGFloat, marks: Bool, bars: Bool,
-                       fill: Bool = true, style: TileStyle, defects: Patch? = nil) -> [Layer] {
+                       fill: Bool = true, style: TileStyle, defects: Patch? = nil,
+                       refined: Bool = true, grid: [[AmmannGrid.Segment]]? = nil) -> [Layer] {
         guard scale > 0, let family = tiles.first?.kind.family else { return [] }
+        let useA1 = refined && (family == .socolar || family == .octagonal)
+        let directions = family.order == 12 && !useA1
         var coverage = [Vertex: Int]()
         let fills = (0..<3).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
@@ -132,7 +137,7 @@ enum TileArt {
                         let d = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
                         coverage[edge.a, default: 0] += (d - edge.direction + family.order) % family.order
                     }
-                    if bars && family.order == 12 {
+                    if bars && directions {
                         let path = lines[edge.direction % 6]
                         path.move(to: edge.a.point)
                         path.addLine(to: edge.b.point)
@@ -161,7 +166,18 @@ enum TileArt {
             }
         }
 
-        if family == .octagonal && bars { octagonalLines(tiles, lines) }
+        if bars && useA1 {
+            let segments = grid ?? AmmannGrid(tiles).segments
+            for group in segments.prefix(tiles.count) {
+                for segment in group {
+                    let path = lines[segment.normal]
+                    path.move(to: segment.a)
+                    path.addLine(to: segment.b)
+                }
+            }
+        } else if family == .octagonal && bars {
+            octagonalLines(tiles, lines)
+        }
         for (v, angle) in coverage {
             dots.addEllipse(in: circle(v.point, radius))
             if angle < family.order { rings.addEllipse(in: circle(v.point, radius * 0.58)) }
@@ -179,8 +195,9 @@ enum TileArt {
                             stroke: width * style.outlineWidth / TileStyle.standardWidth))
         if bars {
             for i in lines.indices where !lines[i].isEmpty {
-                layers.append(Layer(id: family.order == 12 ? "direction-\(i)" : "ammann-\(i)", path: lines[i],
-                                    color: style.monochromeBars ? .black : lineColors[i], stroke: width * 1.15))
+                layers.append(Layer(id: directions ? "direction-\(i)" : "ammann-\(i)", path: lines[i],
+                                    color: style.monochromeBars ? .black : lineColors[i],
+                                    stroke: width * (useA1 ? 0.88 : 1.15)))
             }
         }
         if !arrows.isEmpty {
