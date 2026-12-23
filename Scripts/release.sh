@@ -107,14 +107,16 @@ cp Resources/ReleaseNotes.txt "$assets/$name.txt"
 signed_tool generate_appcast --download-url-prefix "$prefix" --maximum-deltas 0 \
     --embed-release-notes "$assets"
 xml="$assets/appcast.xml"
-signed_tool sign_update --verify "$xml"
+swift Scripts/VerifyUpdate.swift "$public" "$xml" "$zip"
 value() { xmllint --nonet --xpath "string($1)" "$xml"; }
 [[ $(value '/rss/channel/*[local-name()="bundleIdentifier"]') == "$identifier" ]] || fail "Wrong app identifier."
 [[ $(value '//item/*[local-name()="version"]') == "$build" ]] || fail "Wrong build."
 [[ $(value '//item/enclosure/@url') == "$prefix$name.zip" ]] || fail "Wrong download URL."
 signature=$(value '//item/enclosure/@*[local-name()="edSignature"]')
-signed_tool sign_update --verify "$zip" "$signature"
 if [[ $mode == --rehearse ]]; then
+    # Cross-check against Sparkle with the throwaway test key only.
+    signed_tool sign_update --verify "$xml"
+    signed_tool sign_update --verify "$zip" "$signature"
     cp "$zip" "$work/changed.zip"
     sed 's|github.com/|example.co/|g' "$xml" > "$work/changed.xml"
     printf '!' >> "$work/changed.zip"
@@ -123,6 +125,10 @@ if [[ $mode == --rehearse ]]; then
     fi
     if signed_tool sign_update --verify "$work/changed.xml" >"$work/feed.log" 2>&1; then
         fail "Accepted changed feed."
+    fi
+    if swift Scripts/VerifyUpdate.swift "$public" "$xml" "$work/changed.zip" ||
+        swift Scripts/VerifyUpdate.swift "$public" "$work/changed.xml" "$zip"; then
+        fail "Public-key verification accepted a modified file."
     fi
     echo "Rehearsal passed. Both modified copies were rejected. Do not distribute these files."
 else

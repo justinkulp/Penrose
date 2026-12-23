@@ -2,7 +2,7 @@
 
 Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. The **Tiles** menu switches between five boards. Each keeps its own patch.
 
-[Install](#install) · [First moves](#first-moves) · [Patch tools](#patch-tools) · [Ammann lines](#ammann-lines) · [Build from source](#local-development)
+[Download for Mac](https://justinkulp.github.io/Penrose/) · [Install](#install) · [First moves](#first-moves) · [Patch tools](#patch-tools) · [Ammann lines](#ammann-lines) · [Build from source](#local-development)
 
 ![Penrose in Strict mode with a 35-tile patch of gold and teal rhombs and matching edge arrows](Docs/Images/tabletop.png)
 
@@ -10,13 +10,13 @@ Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and d
 
 Penrose runs on **macOS 14 or later**, on Apple silicon and Intel Macs.
 
-1. In this repository’s **Releases**, download the Penrose app ZIP under **Assets**. If no app is available yet, [build from source](#local-development).
+1. Download the versioned Penrose app ZIP from [the latest release](https://github.com/justinkulp/Penrose/releases/latest) under **Assets**. The source archives are for developers.
 2. Unzip the download, move **Penrose.app** to **Applications** and double-click it.
 3. Penrose uses an ad-hoc signature and has no Apple notarization. If Apple says it cannot verify Penrose, click **Done**. Only if you trust the download and are sure it’s intact, go to **System Settings → Privacy & Security**, find Penrose, choose **Open Anyway** and confirm. [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445) explains the warnings.
 
 ### Updates
 
-In builds with updates enabled, choose **Penrose → Check for Updates…**. Under **Penrose → Settings → Updates**, you can enable automatic checks and separately opt in to automatic installation. For older or local builds, quit Penrose and replace the app in **Applications** with a new release.
+Starting with the 0.7.0 GitHub release, choose **Penrose → Check for Updates…**. Sparkle is included. Under **Penrose → Settings → Updates**, you can enable automatic checks and separately opt in to automatic installation. Both are off by default. If you have an older or manual build, save your work, quit Penrose and replace the app in **Applications** with the GitHub download once.
 
 ## First moves
 
