@@ -4,6 +4,12 @@
 
 Penrose reads workspace formats 1 through 3. Opening C4 or F4 for the first time creates a version 3 workspace, even if the active board later changes back to P3. Penrose 0.7 reads versions 1 and 2. Penrose 0.8 imports the old autosave and writes to its own slot. Saving a file under a new name keeps the original available to 0.7.
 
+## Penrose 0.9.0
+
+The board keys, file versions and lattice coordinates are unchanged. Older C4/F4 files with no explicit layer settings still show both patterns. Newly created boards save their initial hidden layers explicitly. Line extrapolation is a temporary analysis setting.
+
+The original 8-fold square uses the existing turn field for all eight orientations. Older readers can reduce these to the same two physical footprints, losing the extra orientation on re-save. On opening an old isolated 45° square, its A1 pattern may change because it now rotates with the square. Connected components still fit a single A1 phase.
+
 ## Proposal for review
 
 Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.

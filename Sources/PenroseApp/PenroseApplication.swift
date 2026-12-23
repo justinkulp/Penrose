@@ -13,16 +13,24 @@ import PenroseCore
                 .ignoresSafeArea()
                 .preferredColorScheme(.light)
                 .onAppear {
+                    #if DEBUG
+                    if CommandLine.arguments.contains("--check-ui") {
+                        // Exercise the real handlers directly. Keep physical clicks
+                        // and other apps' focus out of this isolated workspace.
+                        studio.canvas?.window?.ignoresMouseEvents = true
+                        studio.canvas?.window?.orderBack(nil)
+                        // Run from a timer so the checks can pump the main queue
+                        // while waiting for background boundary analysis.
+                        let model = studio
+                        Timer.scheduledTimer(withTimeInterval: 0.9, repeats: false) { _ in
+                            MainActor.assumeIsolated { checkInterface(model) }
+                        }
+                        return
+                    }
+                    #endif
                     NSApp.setActivationPolicy(.regular)
                     studio.preferences.startCheer()
                     NSApp.activate(ignoringOtherApps: true)
-                    #if DEBUG
-                    if CommandLine.arguments.contains("--check-ui") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                            checkInterface(studio)
-                        }
-                    }
-                    #endif
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -79,7 +87,8 @@ private struct TableCommands: Commands {
             Button("Rotate Left \(studio.family.degrees)°") { studio.rotate(1) }.keyboardShortcut("[")
             Button("Rotate Right \(studio.family.degrees)°") { studio.rotate(-1) }.keyboardShortcut("]")
             if studio.family.isBoyle {
-                Button(studio.selected == nil ? "Flip Brush" : "Flip Selected Tile", action: studio.flip)
+                // Keep bare F scoped to the canvas, so typing in a text field is safe.
+                Button(studio.selected == nil ? "Flip Brush (F)" : "Flip Selected Tile (F)", action: studio.flip)
                     .disabled(!studio.canFlip)
             }
             Button("Remove Tile") { studio.remove(studio.selection) }.disabled(studio.selected == nil)
@@ -118,6 +127,37 @@ extension Color {
     static let rule = Color.ink.opacity(0.13)
     static let shell = Color(red: 0.997, green: 0.995, blue: 0.984)
     static let warning = Color(red: 0.71, green: 0.17, blue: 0.12)
+}
+
+/// Key labels are passive. The tabletop handles single-letter keys so
+/// typing in a sheet or another window does not select tiles or tools.
+struct ShortcutBadge: View {
+    let key: String
+    var active = false
+
+    var body: some View {
+        let ink: Color = active ? .white : .quiet
+        Text(key)
+            .font(.system(size: 10, weight: .medium, design: .rounded))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 3).frame(minWidth: 17, minHeight: 17)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(ink.opacity(active ? 0.48 : 0.31)))
+            .fixedSize().accessibilityHidden(true)
+    }
+}
+
+extension Preferences {
+    var leftKey: String { qeRotation ? "Q" : "R" }
+    var rightKey: String { qeRotation ? "E" : "⇧R" }
+    var rotationKeys: String { "\(leftKey)/\(rightKey)" }
+
+    func shortcut(for tool: Tool) -> String {
+        switch tool {
+        case .place: return "P"
+        case .erase: return qeRotation ? "X" : "E"
+        case .pan: return "H"
+        }
+    }
 }
 
 struct IconButton: View {
@@ -162,6 +202,10 @@ struct Workbench: View {
                 }.frame(width: 245)
                 Color.rule.frame(width: 1)
                 VStack(spacing: 0) {
+                    if studio.analysisEnabled {
+                        FitBar(studio: studio)
+                        Color.rule.frame(height: 1)
+                    }
                     CanvasHost(studio: studio)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
@@ -170,9 +214,6 @@ struct Workbench: View {
                                 WelcomeCard(updates: updates) { studio.showsWelcome = false }
                                     .padding(16)
                             }
-                        }
-                        .overlay(alignment: .top) {
-                            if let info = studio.analysis { FitBar(studio: studio, info: info) }
                         }
                     Color.rule.frame(height: 1)
                     footer
@@ -192,7 +233,7 @@ struct Workbench: View {
         .sheet(isPresented: $studio.holesVisible) { HolePane(studio: studio) }
         .sheet(isPresented: $studio.decapodVisible) { DecapodSheet(studio: studio) }
         .sheet(item: $studio.operation) { TransformSheet(studio: studio, operation: $0) }
-        .sheet(isPresented: $studio.helpVisible) { Guide() }
+        .sheet(isPresented: $studio.helpVisible) { Guide(qeRotation: studio.preferences.qeRotation) }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
             if let tile = studio.inspection {
                 Inspector(tile: tile, style: studio.preferences.style,
@@ -221,16 +262,26 @@ struct Workbench: View {
             HStack(spacing: 3) {
                 ForEach(Tool.allCases, id: \.self) { tool in
                     let active = studio.tool == tool
+                    let key = studio.preferences.shortcut(for: tool)
                     Button { studio.use(tool) } label: {
-                        Label(tool.rawValue, systemImage: tool.icon)
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 13).frame(height: 31)
-                            .foregroundStyle(active ? .white : Color.quiet)
-                            .background(active ? Color.pine : .clear, in: RoundedRectangle(cornerRadius: 7))
-                            .contentShape(Rectangle())
+                        HStack(spacing: 5) {
+                            Image(systemName: tool.icon)
+                            Text(tool.rawValue)
+                            if studio.preferences.showShortcutLabels {
+                                ShortcutBadge(key: key, active: active)
+                            }
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, studio.preferences.showShortcutLabels ? 8 : 13)
+                        .frame(height: 31).fixedSize()
+                        .foregroundStyle(active ? .white : Color.quiet)
+                        .background(active ? Color.pine : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(tool == .place ? "Place tiles  P" : tool == .erase ? "Erase tiles  E" : "Pan  H")
+                    .accessibilityLabel(tool.rawValue)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .help("\(tool.rawValue)  \(key)")
                 }
             }
             .padding(3).background(Color.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
@@ -241,6 +292,7 @@ struct Workbench: View {
                 IconButton("square.and.arrow.down", "Save boards as JSON  ⌘S") { studio.save() }
                 Menu {
                     Button("Export PDF…") { studio.export(.pdf) }
+                        .keyboardShortcut("e", modifiers: [.shift, .command])
                     Button("Export SVG…") { studio.export(.svg) }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -248,7 +300,7 @@ struct Workbench: View {
                         .frame(width: 31, height: 30).contentShape(Rectangle())
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .fixedSize().disabled(studio.tiles.isEmpty)
-                    .accessibilityLabel("Export figure").help("Export PDF or SVG")
+                    .accessibilityLabel("Export figure").help("Export PDF (⇧⌘E) or SVG")
                 Color.rule.frame(width: 1, height: 19).padding(.horizontal, 6)
                 SettingsLink {
                     Image(systemName: "gearshape")
@@ -273,7 +325,7 @@ struct Workbench: View {
                     .buttonStyle(.plain).monospacedDigit().frame(width: 47).help("Actual size")
                 IconButton("plus", "Zoom in  +") { studio.canvas?.zoom(by: 1.2) }
                 Color.rule.frame(width: 1, height: 17).padding(.horizontal, 6)
-                IconButton("viewfinder", "Fit all tiles  F") { studio.canvas?.fit() }
+                IconButton("viewfinder", "Fit all tiles  ⇧F") { studio.canvas?.fit() }
             }.foregroundStyle(Color.ink)
         }
         .font(.system(size: 12, weight: .medium))
@@ -282,11 +334,24 @@ struct Workbench: View {
     }
 
     private var prompt: String {
-        if studio.selected != nil { return "R to rotate  ·  Delete to remove  ·  I to inspect" }
+        if studio.selected != nil {
+            let flip = studio.canFlip ? "  ·  F to flip" : ""
+            return "\(studio.preferences.rotationKeys) to rotate\(flip)  ·  Delete to remove  ·  I to inspect"
+        }
         switch studio.tool {
         case .erase: return "Click a tile to remove it"
         case .pan: return "Drag to pan  ·  Pinch or scroll to zoom"
-        case .place: return studio.tiles.isEmpty ? "Click anywhere to place a tile" : "Hover over an edge to see what fits"
+        case .place:
+            if studio.tiles.isEmpty { return "Click anywhere to place a tile" }
+            if let exterior = studio.analysis?.exterior {
+                if !exterior.collisions.isEmpty { return "Red hatching marks conflicting tiles and proposed fits" }
+                if !exterior.interruptions.isEmpty { return "Dashed lines miss the opposite mark across the open core" }
+                return "Place all adds one round of compatible tiles"
+            }
+            if studio.needsTip(.examples) { return "Try a sample patch from Examples in the sidebar" }
+            if studio.family.isPenrose && studio.needsTip(.decapod) { return "Patch → Build decapod grows ten outward worms" }
+            if studio.needsTip(.pan) { return "Hold Space and drag or scroll to pan" }
+            return "Hover over an edge to see what fits"
         }
     }
 }

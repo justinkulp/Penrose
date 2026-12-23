@@ -86,6 +86,7 @@ struct Inspector: View {
 }
 
 struct Guide: View {
+    let qeRotation: Bool
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -98,23 +99,28 @@ struct Guide: View {
     private var instructions: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Pick a tile, then click to place it. Hover over an open edge to preview a fit. Press Tab to cycle fits. Scroll cycling is optional in Settings (⌘,). Hold Option for free placement.")
-            Text("Pan with the scrollbars or hold Space while dragging or scrolling, even over a placement choice. Press F to fit all tiles.")
+            Text("Pan with the scrollbars or hold Space while dragging or scrolling, even over a placement choice. Press ⇧F to fit all tiles.")
             Text("Drag a tile to move it. Click to select it, then rotate or delete it. Right-click to inspect exact coordinates. Dragging a tile off the board cancels the move.")
             Divider()
+            Text("Use Examples for a sample patch. On Penrose boards, choose Patch → Build decapod to grow ten worms. Expand Statistics to count tiles and holes or check the covered area.")
             Text("Matching rules").font(.headline)
             Text("Rhomb arrows must agree in direction and number. For kites and darts, dots meet dots and rings meet rings. Ammann–Beenker, Socolar and square–triangle use local vertex stars.")
             Text("Press A for lines. On Penrose boards, the five colors show the five directions of one pattern. On Ammann–Beenker and Socolar, click the line name to choose the Boyle–Steinhardt A1 grid.")
-            Text("Boyle-Steinhardt C4 and F4 have separate vertex tiles. Press M for edge markings and A for the two patterns. Strict checks both patterns even when hidden. Match every shared segment, including its color and arrow direction.")
-            Text("Use Flip beside the rotation controls to mirror a C4 or F4 marking on the brush or a selected tile. Tab cycles through all available fits, including flipped pieces.")
+            Text("Boyle’s C4 and Boyle’s F4 have separate vertex tiles. Press M for edge markings and A for the two patterns. Strict checks both patterns even when hidden. Match every shared segment, including its color and arrow direction.")
+            Text("Snapping tries both faces of C4 and F4 tiles, including during a drag. Tab cycles through fits. Press F to flip an asymmetric tile or brush. Hold Option for a free drop.")
+            Text("Press ⌘G for local forced moves. On Penrose, C4 and F4 boards, choose Patch → Extend Ammann lines to assume the pieces share one grid across gaps. Indigo plus signs show edges with one fit after extrapolation. This cannot guarantee completion.")
+            Text("On rhomb boards, Patch → Extend around defects keeps amber decapods open. Dashed chords show where lines would miss across the hole. Red hatching marks conflicting tiles or proposals. Place all adds one compatible round. Undecided edges have multiple fits.")
             Text("Strict checks new contacts locally. A matched patch can still reach a dead end. Defect allows conflicting marks and shows them in red. Both modes reject overlaps and partial edge contacts.")
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {
-                shortcut("1 – 6", "Choose a tile", "P / E / H", "Place / Erase / Pan")
-                shortcut("R / ⇧R", "Turn left / right", "Scroll / Tab", "Next fit")
+                shortcut("1 – 6", "Choose a tile", qeRotation ? "P / X / H" : "P / E / H", "Place / Erase / Pan")
+                shortcut(qeRotation ? "Q / E" : "R / ⇧R", "Turn left / right", "Scroll / Tab", "Next fit")
+                shortcut("F", "Flip (C4 / F4)", "Delete", "Remove selection")
                 shortcut("A / M", "Lines / Marks", "I", "Inspect selection")
-                shortcut("Space + drag", "Pan", "F", "Fit tiles")
+                shortcut("Space + drag", "Pan", "⇧F", "Fit tiles")
                 shortcut("⌘Z / ⇧⌘Z", "Undo / Redo", "⌘N", "Clear current board")
             }.font(.system(size: 12))
+            Text("Show or hide shortcut labels in Settings → General. Hover over a control to check its shortcut.")
             Text("Each tile set keeps its own board. Use ⌘S to save a copy and ⌘O to open it. ⌘B toggles the folder browser. File → Export saves the current patch as PDF or SVG.")
                 .foregroundStyle(Color.quiet)
         }

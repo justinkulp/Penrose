@@ -19,36 +19,56 @@ enum CheerMode: String, Codable {
     }
 }
 
+private enum PreferenceTab: Hashable {
+    case general, appearance, updates
+}
+
 /// Display and input preferences belong to this Mac, independently of saved boards.
 @MainActor final class Preferences: ObservableObject {
     @Published var scrollToCycle: Bool { didSet { persist() } }
+    @Published var qeRotation: Bool { didSet { persist() } }
+    @Published var showTips: Bool { didSet { persist() } }
+    @Published var showShortcutLabels: Bool { didSet { persist() } }
     @Published var dots: Bool { didSet { persist() } }
     @Published var style: TileStyle { didSet { persist() } }
+    @Published var cheerEnabled: Bool { didSet { persist() } }
+    @Published var dockIcon: CheerMode { didSet { persist(); refreshDockIcon() } }
 
-    @Published var cheerMode: CheerMode { didSet { persist(); refreshCheer() } }
-    @Published private(set) var cheerEnabled: Bool
+    @Published fileprivate var selectedTab = PreferenceTab.general
     private var dateChanges: AnyCancellable?
 
     private struct State: Codable {
         var scrollToCycle = true
         var dots = true
         var style = TileStyle()
+        // The v1 key now controls the Dock icon. An explicit On in v1
+        // also opts into the skin until the user sets it separately.
         var cheerMode: CheerMode?
+        var cheerEnabled: Bool?
+        var qeRotation: Bool?
+        var showTips: Bool?
+        var showShortcutLabels: Bool?
     }
 
     private static let key = "Penrose.preferences.v1"
     private let savesChanges: Bool
 
-    init(restore: Bool = true) {
-        savesChanges = restore
+    convenience init(restore: Bool = true) {
         let data = restore ? UserDefaults.standard.data(forKey: Self.key) : nil
+        self.init(snapshot: data, savesChanges: restore)
+    }
+
+    init(snapshot data: Data?, savesChanges: Bool = false) {
+        self.savesChanges = savesChanges
         let state = data.flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
         scrollToCycle = state.scrollToCycle
         dots = state.dots
         style = state.style
-        let mode: CheerMode = restore ? (state.cheerMode ?? .automatic) : .off
-        cheerMode = mode
-        cheerEnabled = mode.isEnabled(on: Date())
+        qeRotation = state.qeRotation ?? false
+        showTips = state.showTips ?? true
+        showShortcutLabels = state.showShortcutLabels ?? true
+        dockIcon = state.cheerMode ?? .automatic
+        cheerEnabled = state.cheerEnabled ?? (state.cheerMode == .on)
     }
 
     /// Observe the local day even when the board window is closed. Isolated
@@ -60,16 +80,13 @@ enum CheerMode: String, Codable {
         let wake = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
         dateChanges = Publishers.MergeMany(local + [wake])
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refreshCheer() }
-        refreshCheer(forceIcon: true)
+            .sink { [weak self] _ in self?.refreshDockIcon() }
+        refreshDockIcon()
     }
 
-    private func refreshCheer(forceIcon: Bool = false) {
-        let enabled = cheerMode.isEnabled(on: Date())
-        if enabled != cheerEnabled { cheerEnabled = enabled }
-        else if !forceIcon { return }
+    private func refreshDockIcon() {
         guard dateChanges != nil else { return }
-        NSApp.applicationIconImage = enabled ? Self.cheerIcon : nil
+        NSApp.applicationIconImage = dockIcon.isEnabled(on: Date()) ? Self.cheerIcon : nil
     }
 
     private static let cheerIcon: NSImage? = {
@@ -86,12 +103,31 @@ enum CheerMode: String, Codable {
         #endif
     }()
 
+    var snapshot: Data? {
+        let state = State(scrollToCycle: scrollToCycle, dots: dots, style: style, cheerMode: dockIcon,
+                          cheerEnabled: cheerEnabled, qeRotation: qeRotation, showTips: showTips,
+                          showShortcutLabels: showShortcutLabels)
+        return try? JSONEncoder().encode(state)
+    }
+
     private func persist() {
-        guard savesChanges else { return }
-        let state = State(scrollToCycle: scrollToCycle, dots: dots, style: style, cheerMode: cheerMode)
-        if let data = try? JSONEncoder().encode(state) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+        guard savesChanges, let data = snapshot else { return }
+        UserDefaults.standard.set(data, forKey: Self.key)
+    }
+}
+
+struct AppearanceLink: View {
+    let preferences: Preferences
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button {
+            preferences.selectedTab = .appearance
+            openSettings()
+        } label: {
+            Label("Appearance", systemImage: "paintpalette")
         }
+        .help("Tile colors, outlines, line patterns and Cheer mode")
     }
 }
 
@@ -100,11 +136,14 @@ struct PreferencePane: View {
     @ObservedObject var updates: Updates
 
     var body: some View {
-        TabView {
+        TabView(selection: $preferences.selectedTab) {
             general.tabItem { Label("General", systemImage: "gearshape") }
+                .tag(PreferenceTab.general)
             appearance.tabItem { Label("Appearance", systemImage: "paintpalette") }
+                .tag(PreferenceTab.appearance)
             UpdatePane(updates: updates)
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag(PreferenceTab.updates)
         }
         .frame(width: 440)
         .foregroundStyle(Color.ink)
@@ -119,12 +158,21 @@ struct PreferencePane: View {
                 .font(.callout).foregroundStyle(Color.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, 5)
-            Picker("Cheer mode", selection: $preferences.cheerMode) {
+            Toggle("Use Q and E to rotate left and right", isOn: $preferences.qeRotation)
+            Text("With Q and E enabled, press X to erase. R and Shift-R still rotate.")
+                .font(.callout).foregroundStyle(Color.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, 5)
+            Toggle("Show contextual tips", isOn: $preferences.showTips)
+            Toggle("Show shortcut labels", isOn: $preferences.showShortcutLabels)
+                .help("Hide the key labels on the toolbar and tile palette. Shortcuts still work.")
+            Divider().padding(.vertical, 5)
+            Picker("Festive Dock icon", selection: $preferences.dockIcon) {
                 Text("Automatic").tag(CheerMode.automatic)
                 Text("On").tag(CheerMode.on)
                 Text("Off").tag(CheerMode.off)
             }.pickerStyle(.segmented)
-            Text("Automatic adds seasonal decorations and a festive Dock icon from December 23 through January 2.")
+            Text("Automatic changes the icon from December 23 through January 2. For tile decorations, turn on Cheer mode in Appearance.")
                 .font(.callout).foregroundStyle(Color.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -163,20 +211,26 @@ struct PreferencePane: View {
             Toggle("Show dot grid", isOn: $preferences.dots)
             Toggle("Monochrome lines", isOn: $preferences.style.monochromeBars)
             Divider()
-            Text("Boyle-Steinhardt C4 and F4").font(.headline)
+            Text("Boyle’s C4 and F4 line patterns").font(.headline)
             HStack(spacing: 24) {
                 ColorPicker("Red pattern", selection: lineColor(red: true), supportsOpacity: false)
                 ColorPicker("Blue pattern", selection: lineColor(red: false), supportsOpacity: false)
             }
             .disabled(preferences.style.monochromeBars)
             Divider()
+            Toggle("Cheer mode", isOn: $preferences.cheerEnabled)
+            Text("Add trees and holly to Penrose rhombs and a gingerbread background to the board.")
+                .font(.callout).foregroundStyle(Color.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
             HStack {
                 Spacer()
                 Button("Reset Appearance") {
                     preferences.style = TileStyle()
                     preferences.dots = true
+                    preferences.cheerEnabled = false
                 }
-                .disabled(preferences.style == TileStyle() && preferences.dots)
+                .disabled(preferences.style == TileStyle() && preferences.dots && !preferences.cheerEnabled)
             }
         }
         .padding(24)

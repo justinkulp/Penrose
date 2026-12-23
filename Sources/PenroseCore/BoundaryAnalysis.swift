@@ -1,7 +1,7 @@
 import Foundation
 
 /// One pass over a patch's exposed edges, including boundaries of holes.
-/// "Forced" means only one locally legal attachment, without lookahead.
+/// "Forced" means one local fit remains after any requested line tests.
 public struct BoundaryAnalysis: Sendable {
     public let forcedEdges: [Edge]
     public let blockedEdges: [Edge]
@@ -10,18 +10,62 @@ public struct BoundaryAnalysis: Sendable {
     /// Two different forced tiles cannot coexist, even though each fits alone.
     public let forcedConflict: Bool
 
-    public init(_ tiles: [Tile]) {
+    /// Subsets whose status changes only after projecting lines.
+    public let lineForcedEdges: [Edge]
+    public let lineBlockedEdges: [Edge]
+    /// Forced at no edge by local rules alone.
+    public let lineMoves: [Tile]
+    /// Inconsistent board, impossible continuation or incompatible forced lines.
+    public let lineConflict: Bool
+    /// Only exterior analysis isolates conflicts and returns a filtered batch.
+    public let exterior: ExteriorReport?
+    public var canPlace: Bool {
+        !moves.isEmpty && (exterior != nil || (!lineConflict && !forcedConflict))
+    }
+
+    public init(_ tiles: [Tile], extrapolating mode: AmmannInference = .off) {
         let patch = Patch(tiles)
         let kinds = Kind.allCases.filter { $0.family == tiles.first?.kind.family }
         let index = tiles.count > 64 ? Neighborhoods(tiles) : nil
+        var report = mode == .exterior && tiles.first?.kind.family == .rhombs
+            ? ExteriorReport(patch: patch) : nil
+        let cores = report?.cores ?? []
+        let lines = AmmannIndex(tiles, mode: mode, cores: cores)
+        let inconsistent = lines?.conflict == true
+        if report != nil, inconsistent, let lines {
+            // A tile fails against the board iff it contributes a mark or
+            // an exclusion to at least one contradiction. Show both sides.
+            for tile in tiles {
+                if Task.isCancelled { break }
+                if !lines.accepts(tile) { report?.collisions.insert(tile) }
+            }
+        }
+        var byLine = [Edge]()
+        var rejected = [Edge]()
+        var localMoves = Set<Tile>()
         var forced = [Edge]()
         var blocked = [Edge]()
         var unique = [Tile]()
         var seen = Set<Tile>()
 
         for edge in patch.boundary {
+            if Task.isCancelled || (inconsistent && report == nil) { break }
+            if report?.rim.contains(edge) == true { continue }
             let nearby = index?.patch(near: edge.a.point) ?? patch
-            let choices = kinds.flatMap { nearby.placements(on: edge, kind: $0, strict: true) }
+            let local = kinds.flatMap { nearby.placements(on: edge, kind: $0, strict: true) }
+            let choices: [Tile]
+            if let lines {
+                choices = local.filter(lines.accepts)
+                if local.count == 1 { localMoves.insert(local[0]) }
+                if choices.isEmpty && !local.isEmpty {
+                    rejected.append(edge)
+                    report?.collisionEdges.insert(edge)
+                    report?.collisions.formUnion(local)
+                }
+                if choices.count == 1 && local.count > 1 { byLine.append(edge) }
+            } else {
+                choices = local
+            }
             if choices.isEmpty {
                 blocked.append(edge)
             } else if choices.count == 1 {
@@ -29,18 +73,74 @@ public struct BoundaryAnalysis: Sendable {
                 if seen.insert(choices[0]).inserted { unique.append(choices[0]) }
             }
         }
+        // A tile may pass every existing constraint, yet conflict with
+        // another proposed tile. Withhold BOTH endpoints of every conflict.
+        // The result must not depend on boundary enumeration order.
+        let batch = lines != nil && unique.count > 1
+            ? AmmannIndex(unique, mode: mode, cores: cores) : nil
+        let lineClash = batch?.conflict == true
+        let incompatible: Bool
+        if report != nil {
+            var withheld = Set<Tile>()
+            var previous = Neighborhoods([])
+            var overlap = false
+            for tile in unique {
+                if Task.isCancelled { break }
+                if lineClash && batch?.accepts(tile) == false { withheld.insert(tile) }
+                // P3 has pairwise overlap, contact and arrow tests. Record
+                // every offending pair, including a third tile in a chain.
+                let neighbors = previous.neighbors(near: tile.center)
+                for other in neighbors where Patch([other]).check(tile) != .legal {
+                    overlap = true
+                    withheld.insert(other)
+                    withheld.insert(tile)
+                }
+                previous.insert(tile)
+            }
+            if !withheld.isEmpty {
+                report?.collisions.formUnion(withheld)
+                let sides = Set(withheld.flatMap { $0.edges.map(\.reversed) })
+                let affected = forced.filter { sides.contains($0) }
+                report?.collisionEdges.formUnion(affected)
+                blocked += affected
+                unique.removeAll { withheld.contains($0) }
+                forced.removeAll { sides.contains($0) }
+                byLine.removeAll { sides.contains($0) }
+            }
+            incompatible = overlap
+        } else {
+            // On the unmarked boards, several moves together can invalidate
+            // a star involving one or more existing neighbours.
+            var previous = Neighborhoods(tiles.first?.kind.family.isPenrose == false ? tiles : [])
+            incompatible = unique.contains { tile in
+                if Task.isCancelled { return true }
+                let conflict = previous.patch(near: tile.center).check(tile) != .legal
+                previous.insert(tile)
+                return conflict
+            }
+        }
+        if Task.isCancelled {
+            forcedEdges = []
+            blockedEdges = []
+            moves = []
+            lineForcedEdges = []
+            lineBlockedEdges = []
+            lineMoves = []
+            lineConflict = false
+            forcedConflict = false
+            exterior = nil
+            return
+        }
+
+        forcedConflict = incompatible
+        lineConflict = inconsistent || !rejected.isEmpty || lineClash
+        exterior = report
+        lineForcedEdges = byLine
+        lineBlockedEdges = rejected
+        lineMoves = lines == nil ? [] : unique.filter { !localMoves.contains($0) }
         forcedEdges = forced
         blockedEdges = blocked
         moves = unique
-
-        // On the unmarked boards, two placements can invalidate a star
-        // only in combination with one or more existing neighbours.
-        var previous = Neighborhoods(tiles.first?.kind.family.isPenrose == false ? tiles : [])
-        forcedConflict = unique.contains { tile in
-            let conflict = previous.patch(near: tile.center).check(tile) != .legal
-            previous.insert(tile)
-            return conflict
-        }
     }
 }
 
@@ -64,7 +164,9 @@ private struct Neighborhoods {
         cells[cell(p), default: []].append((tile, p))
     }
 
-    func patch(near p: CGPoint) -> Patch {
+    func patch(near p: CGPoint) -> Patch { Patch(neighbors(near: p)) }
+
+    func neighbors(near p: CGPoint) -> [Tile] {
         let key = cell(p)
         var nearby = [Tile]()
         for x in -1...1 {
@@ -76,6 +178,6 @@ private struct Neighborhoods {
                 }
             }
         }
-        return Patch(nearby)
+        return nearby
     }
 }

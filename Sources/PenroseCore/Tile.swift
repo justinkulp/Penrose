@@ -45,18 +45,24 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
     public var orientationCount: Int {
         switch self {
         case .thick, .thin, .kite, .dart: return 10
-        case .octSquare, .hexagon: return 2
+        case .hexagon: return 2
         case .dodecSquare, .triSquare: return 3
         case .octRhomb, .triangle: return 4
         case .dodecRhomb: return 6
-        case .c4Square, .c4Rhomb, .c4Octagon: return 8
+        case .octSquare, .c4Square, .c4Rhomb, .c4Octagon: return 8
         case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon, .f4DodecagonB: return 12
         }
     }
 
+    /// The original Ammann–Beenker square has eight A1 poses, but
+    /// vertex-star matching and the projection see only its footprint.
+    var matchingOrientationCount: Int {
+        self == .octSquare ? 2 : orientationCount
+    }
+
     /// Counterclockwise steps (direction, tag). The double arrows on each
     /// Penrose rhomb meet at vertex 0. Unmarked edges have tag 0.
-    /// Boyle–Steinhardt steps describe the parent face before cutting its corners.
+    /// C4 and F4 steps describe the parent face before cutting its corners.
     fileprivate var steps: [(Int, Int)] {
         switch self {
         case .thick: return [(0,-2), (2,-1), (5, 1), (7, 2)]
@@ -135,6 +141,13 @@ public struct Tile: Hashable, Codable, Sendable {
 
     public func translated(by delta: Vertex) -> Tile {
         Tile(kind, at: origin + delta, turn: turn, mirrored: mirrored)
+    }
+
+    /// Relabel the same polygon for operations that ignore the square’s
+    /// A1 orientation. Keep the actual pose in saves, undo and previews.
+    public var matchingPose: Tile {
+        guard kind == .octSquare, turn >= 2 else { return self }
+        return Tile(kind, at: vertices[4 - turn / 2], turn: turn % 2)
     }
 
     /// Parent faces have unit sides. A vertex tile has no parent face,

@@ -37,6 +37,7 @@ struct CanvasHost: NSViewRepresentable {
     private struct Move {
         var index: Int
         var turn: Int
+        var mirrored: Bool
         let offset: CGPoint
         let rest: [Tile]
         let patch: Patch
@@ -152,6 +153,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func pan(_ delta: CGPoint) {
+        if delta != .zero { studio.learned(.pan) }
         automaticFit = false
         focus = focus - delta * (1 / scale)
         updateScrollbars()
@@ -246,11 +248,16 @@ struct CanvasHost: NSViewRepresentable {
         } ?? false
         var proposal = Preview(point: center, scale: scale, patch: local,
                                kind: liftedTile?.kind ?? studio.brush, turn: moving?.turn ?? studio.turn,
-                               mirrored: liftedTile?.mirrored ?? studio.brushMirrored,
+                               mirrored: moving?.mirrored ?? studio.brushMirrored,
                                strict: studio.document.strict, dragging: moving != nil,
                                free: holdingOption || overTile)
         if preserve, proposal.edge == previous?.edge, let tile = previous?.tile,
            let i = proposal.choices.firstIndex(of: tile) {
+            proposal.index = i
+        } else if moving == nil, studio.document.strict, let edge = proposal.edge,
+                  let suggested = studio.inferredFits[edge],
+                  let i = proposal.choices.firstIndex(of: suggested) {
+            // Keep every local choice available for Tab and explicit overrides.
             proposal.index = i
         }
         preview = proposal
@@ -288,6 +295,17 @@ struct CanvasHost: NSViewRepresentable {
         }
         let cycleKeys = studio.preferences.scrollToCycle ? "Scroll or Tab" : "Tab"
         verdict = (local ?? table).check(tile)
+        if moving == nil, allowed, let edge = proposal.edge, let exterior = studio.analysis?.exterior {
+            let mismatch = verdict == .mismatch ? "Local mismatch  ·  " : ""
+            if exterior.rim.contains(edge) {
+                status(mismatch + "Protected hole  ·  Click to place anyway", error: true)
+                return
+            }
+            if exterior.collisionEdges.contains(edge) {
+                status(mismatch + "Exterior collision  ·  Click to place anyway", error: true)
+                return
+            }
+        }
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
@@ -301,28 +319,52 @@ struct CanvasHost: NSViewRepresentable {
                 }
             }
             let n = proposal.choices.count
-            if n == 1 {
+            let tip = studio.needsTip(.cycle) ? "  ·  " + cycleKeys + " to switch" : ""
+            if moving == nil, studio.document.strict, let edge = proposal.edge,
+               let suggested = studio.inferredFits[edge] {
+                if suggested == tile {
+                    status(tile.poseTitle + "  ·  Forced by Ammann lines" + tip)
+                } else {
+                    status("Fits locally but breaks an extended line  ·  Click to place anyway", error: true)
+                }
+            } else if let moving, tile.kind.canMirror {
+                let switched = moving.mirrored != tile.mirrored
+                let action = switched ? "Flipped to fit" : tile.poseTitle
+                status(action + "  ·  Release to drop" + (n > 1 ? "  ·  Tab to switch" : ""))
+            } else if n == 1 {
                 status("\(tile.poseTitle)  ·  Only local fit")
             } else if studio.document.strict && n <= 4 {
                 let names = choiceLabels(proposal).joined(separator: " or ")
-                status("\(names)  ·  \(cycleKeys) to switch")
+                status(names + tip)
             } else {
-                status("\(tile.poseTitle)  ·  \(proposal.index + 1) of \(n)  ·  \(cycleKeys) to cycle")
+                status("\(tile.poseTitle)  ·  \(proposal.index + 1) of \(n)" + tip)
             }
         } else if studio.selected != nil && moving == nil {
-            status("R rotates selected tile  ·  Esc clears selection")
+            status("\(studio.preferences.rotationKeys) rotates selected tile  ·  Esc clears selection")
         } else if moving != nil {
-            status("Release to drop  ·  R to rotate  ·  Esc to cancel")
+            status("Release to drop  ·  \(studio.preferences.rotationKeys) to rotate  ·  Esc to cancel")
         } else {
-            status("Click to place  ·  R to rotate  ·  Hold ⌥ for free placement")
+            status("Click to place  ·  \(studio.preferences.rotationKeys) to rotate  ·  Hold ⌥ for free placement")
         }
     }
 
     func cycle(_ step: Int) {
         guard preview?.edge != nil else { return }
+        if (preview?.choices.count ?? 0) > 1 { studio.learned(.cycle) }
         preview?.cycle(step)
         describe()
         needsDisplay = true
+    }
+
+    // Keep a drag's requested face separate from the brush. Snapping can
+    // still pick the other face if the requested one would break a seam.
+    func flipMovingTile() -> Bool {
+        guard let move = moving else { return false }
+        if studio.tiles[move.index].kind.canMirror {
+            moving?.mirrored.toggle()
+            refreshBrush()
+        }
+        return true
     }
 
     @discardableResult
@@ -377,7 +419,7 @@ struct CanvasHost: NSViewRepresentable {
                 guard length(p - start) >= 3 else { return }
                 var rest = studio.tiles
                 let tile = rest.remove(at: i)
-                moving = Move(index: i, turn: tile.turn, offset: tile.center - world(start),
+                moving = Move(index: i, turn: tile.turn, mirrored: tile.mirrored, offset: tile.center - world(start),
                               rest: rest, patch: Patch(rest))
                 studio.selection = nil
             }
@@ -539,11 +581,15 @@ struct CanvasHost: NSViewRepresentable {
                 if index > 0 && index <= studio.family.kinds.count { studio.choose(studio.family.kinds[index - 1]) }
             case "r": studio.rotate(step)
             case "p": studio.use(.place)
+            case "q" where studio.preferences.qeRotation: studio.rotate(1)
+            case "e" where studio.preferences.qeRotation: studio.rotate(-1)
+            case "x" where studio.preferences.qeRotation: studio.use(.erase)
             case "e": studio.use(.erase)
             case "h": studio.use(.pan)
             case "a": studio.set(\.bars, !studio.document.bars)
             case "m": studio.set(\.marks, !studio.document.marks)
-            case "f": fit()
+            case "f" where event.modifierFlags.contains(.shift): fit()
+            case "f": studio.flip()
             case "i": inspect()
             case "+", "=": zoom(by: 1.2)
             case "-": zoom(by: 1 / 1.2)
@@ -565,20 +611,22 @@ struct CanvasHost: NSViewRepresentable {
         resetInput()
         studio.selection = i
         let menu = NSMenu()
-        func item(_ title: String, _ action: Selector) {
-            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        func item(_ title: String, _ action: Selector, key: String, shift: Bool = false) {
+            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            entry.keyEquivalentModifierMask = shift ? .shift : []
             entry.target = self
         }
         if let i {
-            item("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect))
+            let qe = studio.preferences.qeRotation
+            item("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect), key: "i")
             menu.addItem(.separator())
-            item("Rotate Left \(studio.family.degrees)°", #selector(left))
-            item("Rotate Right \(studio.family.degrees)°", #selector(right))
-            if studio.canFlip { item("Flip Tile", #selector(flipTile)) }
+            item("Rotate Left \(studio.family.degrees)°", #selector(left), key: qe ? "q" : "r")
+            item("Rotate Right \(studio.family.degrees)°", #selector(right), key: qe ? "e" : "r", shift: !qe)
+            if studio.canFlip { item("Flip Tile", #selector(flipTile), key: "f") }
             menu.addItem(.separator())
-            item("Remove Tile", #selector(removeTile))
+            item("Remove Tile", #selector(removeTile), key: "\u{8}")
         } else {
-            item("Fit All Tiles", #selector(fitAll))
+            item("Fit All Tiles", #selector(fitAll), key: "f", shift: true)
         }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -740,6 +788,63 @@ struct CanvasHost: NSViewRepresentable {
         }
     }
 
+    private func drawExterior(_ report: ExteriorReport, in c: CGContext, red: NSColor) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        if !report.cores.isEmpty {
+            let cores = CGMutablePath()
+            for hole in report.cores {
+                cores.addLines(between: hole.edges.map { $0.a.point })
+                cores.closeSubpath()
+            }
+            let amber = NSColor(srgbRed: 0.91, green: 0.55, blue: 0.06, alpha: 1)
+            c.addPath(cores)
+            c.setFillColor(amber.withAlphaComponent(0.14).cgColor)
+            c.setStrokeColor(amber.withAlphaComponent(0.88).cgColor)
+            c.setLineWidth(2.4 / scale)
+            c.drawPath(using: .fillStroke)
+            if !report.interruptions.isEmpty {
+                c.saveGState()
+                c.addPath(cores)
+                c.clip()
+                c.setLineDash(phase: 0, lengths: [4 / scale, 4 / scale])
+                c.setLineWidth(1.4 / scale)
+                c.setStrokeColor(red.withAlphaComponent(0.72).cgColor)
+                for chord in report.interruptions {
+                    c.move(to: chord.a)
+                    c.addLine(to: chord.b)
+                }
+                c.strokePath()
+                c.restoreGState()
+            }
+        }
+        guard !report.collisions.isEmpty else { return }
+        // Clip once to the union so competing footprints share one hatch pattern.
+        let area = c.boundingBoxOfClipPath.insetBy(dx: -2.1, dy: -2.1)
+        let sites = CGMutablePath()
+        for tile in report.collisions where area.contains(tile.origin.point) {
+            sites.addPath(tile.path)
+        }
+        guard !sites.isEmpty else { return }
+        c.addPath(sites)
+        c.setFillColor(red.withAlphaComponent(scale < 10 ? 0.36 : 0.12).cgColor)
+        c.fillPath()
+        guard scale >= 10 else { return }
+        c.addPath(sites)
+        c.clip()
+        let box = c.boundingBoxOfClipPath
+        guard !box.isEmpty else { return }
+        let spacing = 11 / scale
+        let start = floor((box.minX - box.maxY) / spacing) * spacing
+        c.setStrokeColor(red.withAlphaComponent(0.56).cgColor)
+        c.setLineWidth(1.5 / scale)
+        for d in stride(from: start, through: box.maxX - box.minY, by: spacing) {
+            c.move(to: CGPoint(x: d + box.minY, y: box.minY))
+            c.addLine(to: CGPoint(x: d + box.maxY, y: box.maxY))
+        }
+        c.strokePath()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let anchor = viewPoint(.zero)
@@ -774,8 +879,9 @@ struct CanvasHost: NSViewRepresentable {
             c.strokePath()
         }
         if let analysis = studio.analysis, moving == nil {
-            func badge(_ edge: PenroseCore.Edge, _ blocked: Bool) {
-                let color = blocked ? red : good
+            if let exterior = analysis.exterior { drawExterior(exterior, in: c, red: red) }
+            func badge(_ edge: PenroseCore.Edge, _ blocked: Bool, byLine: Bool = false) {
+                let color = blocked ? red : (byLine ? NSColor.systemIndigo : good)
                 line(edge, color: color)
                 let p = (edge.a.point + edge.b.point) * 0.5
                 let r = min(6.6 / scale, 0.115)
@@ -793,7 +899,9 @@ struct CanvasHost: NSViewRepresentable {
                                               CGPoint(x: 0, y: -r/2), CGPoint(x: 0, y: r/2)])
                 c.restoreGState()
             }
-            analysis.forcedEdges.forEach { badge($0, false) }
+            for edge in analysis.forcedEdges {
+                badge(edge, false, byLine: studio.inferredFits[edge] != nil)
+            }
             analysis.blockedEdges.forEach { badge($0, true) }
         }
         if let tile = studio.selected {

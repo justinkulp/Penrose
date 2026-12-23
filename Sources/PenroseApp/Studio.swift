@@ -164,15 +164,72 @@ struct Workspace: Codable {
     @Published var zoom = 100
     @Published var helpVisible = false
     @Published var showsWelcome = true
-    @Published private(set) var analysis: BoundaryAnalysis?
+    // Index only the newly decided edges. Pointer movement never has to
+    // scan all forced moves or repeat the line analysis.
+    private(set) var inferredFits = [PenroseCore.Edge: Tile]()
+    @Published private(set) var analysis: BoundaryAnalysis? {
+        didSet {
+            inferredFits.removeAll()
+            guard let analysis, analysis.canPlace,
+                  !analysis.lineForcedEdges.isEmpty else { return }
+            let decided = Set(analysis.lineForcedEdges)
+            for tile in analysis.moves {
+                for side in tile.edges where decided.contains(side.reversed) {
+                    inferredFits[side.reversed] = tile
+                }
+            }
+        }
+    }
+    @Published private(set) var analysisEnabled = false
+    @Published private(set) var inference: AmmannInference = .off
+    private var analysisTask: Task<Void, Never>?
 
-    func showAnalysis(_ enabled: Bool) {
-        analysis = enabled ? BoundaryAnalysis(tiles) : nil
+    func showAnalysis(_ enabled: Bool, extrapolating mode: AmmannInference = .off) {
+        analysisTask?.cancel()
+        analysisTask = nil
+        analysisEnabled = enabled
+        let method = enabled && mode.supports(family) ? mode : .off
+        inference = method
+        analysis = nil
+        guard enabled else { return }
+        let input = tiles
+        if input.count < 64 {
+            analysis = BoundaryAnalysis(input, extrapolating: method)
+            return
+        }
+        // A move, undo, family change or closing the bar invalidates this pass.
+        let worker = Task.detached(priority: .userInitiated) {
+            BoundaryAnalysis(input, extrapolating: method)
+        }
+        analysisTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            self?.analysis = result
+        }
     }
 
     func placeForced(all: Bool) {
-        guard let a = analysis, !a.moves.isEmpty, !a.forcedConflict else { return }
+        guard let a = analysis, a.canPlace else { return }
         edit(tiles + (all ? a.moves : [a.moves[0]]))
+    }
+
+    @Published var statisticsVisible = false
+    private(set) var boardRevision = 0
+
+    enum Tip: String { case cycle, pan, examples, decapod }
+    private static let tipsKey = "Penrose.completedTips"
+    @Published private var completedTips = Set<String>()
+
+    func needsTip(_ tip: Tip) -> Bool {
+        preferences.showTips && !completedTips.contains(tip.rawValue)
+    }
+
+    func learned(_ tip: Tip) {
+        guard !completedTips.contains(tip.rawValue) else { return }
+        completedTips.insert(tip.rawValue)
+        if savesSession { UserDefaults.standard.set(Array(completedTips), forKey: Self.tipsKey) }
     }
 
     @Published var holesVisible = false
@@ -230,6 +287,7 @@ struct Workspace: Codable {
         brush = kind
         turn = kind.initialTurn
         if restore {
+            completedTips = Set(defaults.stringArray(forKey: Self.tipsKey) ?? [])
             let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
             recent = paths.map { URL(fileURLWithPath: $0) }
             folder = UserDefaults.standard.url(forKey: folderKey)
@@ -252,7 +310,8 @@ struct Workspace: Codable {
         savedGrid = nil
         document = state
         patch = Patch(state.tiles)
-        if analysis != nil { showAnalysis(true) }
+        boardRevision &+= 1
+        if analysisEnabled { showAnalysis(true, extrapolating: changedFamily ? .off : inference) }
         canUndo = !undoStack.isEmpty
         canRedo = !redoStack.isEmpty
         if changedFamily {
@@ -304,12 +363,17 @@ struct Workspace: Codable {
         guard self.family != family else { return }
         var state = document
         state.family = family
-        if state.board(family) == nil { state.tiles = OtherTilings.example(family) }
+        if state.board(family) == nil {
+            state.tiles = OtherTilings.example(family)
+            // Existing v3 boards with no layer keys still open with both patterns.
+            if family.isBoyle { state.bars = false }
+        }
         tool = .place
         apply(state, fit: true)
     }
 
     func start(_ example: Example?) {
+        if example != nil { learned(.examples) }
         use(.place)
         choose(family.kinds[0])
         edit(example?.tiles(family) ?? [], fit: true)
@@ -332,6 +396,16 @@ struct Workspace: Codable {
         canvas?.refreshBrush()
     }
 
+    func showPatterns(red: Bool, blue: Bool) {
+        guard family.isBoyle else { return }
+        var state = document
+        state.redBars = red
+        state.blueBars = blue
+        document = state
+        persist()
+        canvas?.refreshBrush(preserve: true)
+    }
+
     func set(_ flag: WritableKeyPath<Workspace, Bool>, _ value: Bool) {
         document[keyPath: flag] = value
         persist()
@@ -347,6 +421,7 @@ struct Workspace: Codable {
     }
 
     func flip() {
+        if canvas?.flipMovingTile() == true { return }
         guard canFlip else { return }
         if transformSelection("flip", { Tile($0.kind, at: $0.origin, turn: $0.turn, mirrored: !$0.mirrored) }) { return }
         brushMirrored.toggle()

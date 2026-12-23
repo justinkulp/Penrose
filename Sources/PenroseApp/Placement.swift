@@ -24,13 +24,22 @@ extension Tile {
         return p
     }
 
+    // Quantize the two square footprints once. For a quarter turn
+    // change only the starting corner, preserving all lattice vertices.
+    private static func template(_ kind: Kind, turn: Int, mirrored: Bool = false) -> Tile {
+        let tile = Tile(kind, turn: turn, mirrored: mirrored)
+        guard kind == .octSquare, tile.turn >= 2 else { return tile }
+        return tile.translated(by: .zero - tile.matchingPose.origin)
+    }
+
     // Choose a lattice pivot once per prototile orientation. Changing from
     // one local offset to the next telescopes exactly after a full turn.
     var pivot: Vertex {
         if kind.family == .rhombs && turn >= 5 {
             return Tile(kind, turn: turn - 5).pivot + Tile(kind, turn: turn).vertices[2]
         }
-        return Vertex.near(Tile(kind, turn: turn).center, order: kind.family.order)
+        let tile = Tile.template(kind, turn: turn)
+        return Vertex.near(tile.center, order: kind.family.order) - tile.origin
     }
 
     func spun(_ step: Int) -> Tile {
@@ -40,7 +49,7 @@ extension Tile {
     }
 
     static func floating(_ kind: Kind, turn: Int, mirrored: Bool = false, center: CGPoint) -> Tile {
-        let shape = Tile(kind, turn: turn, mirrored: mirrored)
+        let shape = Tile.template(kind, turn: turn, mirrored: mirrored)
         return shape.translated(by: .near(center - shape.center, order: kind.family.order))
     }
 }
@@ -97,23 +106,30 @@ struct Preview {
             let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }
             func candidates(_ e: Edge) -> [Tile] {
                 let fits = kinds.flatMap { patch.placements(on: e, kind: $0, strict: strict) }
-                // A drag moves an existing piece. Never silently exchange
-                // its decoration for a different face as it snaps.
-                if dragging && kind.family.isBoyle {
-                    return fits.filter { $0.mirrored == mirrored && $0.turn == turn }
+                if kind == .octSquare && turn >= 2 {
+                    // Attachments are unique by footprint. Preserve the chosen
+                    // starting corner on that footprint, including after a drag.
+                    return fits.map { tile in
+                        guard tile.kind == .octSquare, tile.turn == turn % 2 else { return tile }
+                        return Tile(.octSquare, at: tile.vertices[turn / 2], turn: turn)
+                    }
                 }
+                // Keep both hands of the lifted kind. A free drop keeps its
+                // original face, and Tab can still override a snapped choice.
                 return fits
+            }
+            func preferred(_ options: [Tile]) -> Int {
+                guard kind.family.isBoyle else { return 0 }
+                let sameFace: (Tile) -> Bool = { $0.kind == kind && $0.mirrored == mirrored }
+                return options.firstIndex(where: { sameFace($0) && $0.turn == turn })
+                    ?? options.firstIndex(where: sameFace)
+                    ?? options.firstIndex(where: { $0.kind == kind && $0.turn == turn }) ?? 0
             }
             // Pointing directly at an open edge also reports blocked edges.
             if let (nearest, distance) = nearby.first, distance < magnet, !dragging {
                 edge = nearest
                 choices = candidates(nearest)
-                if kind.family.isBoyle {
-                    // Prefer the brush face, keeping every other fit for Tab.
-                    let sameFace: (Tile) -> Bool = { $0.kind == kind && $0.mirrored == mirrored }
-                    index = choices.firstIndex(where: { sameFace($0) && $0.turn == turn })
-                        ?? choices.firstIndex(where: sameFace) ?? 0
-                }
+                index = preferred(choices)
                 return
             }
 
@@ -144,6 +160,7 @@ struct Preview {
                 if !options.isEmpty {
                     edge = nearest
                     choices = options
+                    index = preferred(options)
                     return
                 }
             }

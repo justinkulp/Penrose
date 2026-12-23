@@ -1,6 +1,6 @@
 # Penrose
 
-Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. Penrose 0.8 adds experimental Boyle-Steinhardt C4 and F4 boards. The **Tiles** menu switches between seven boards. Each keeps its own patch.
+Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. The experimental **8-fold · Boyle’s C4** and **12-fold · Boyle’s F4** boards use Latham Boyle’s later tile sets. The **Tiles** menu switches between seven boards. Each keeps its own patch.
 
 [Download for Mac](https://justinkulp.github.io/Penrose/) · [Install](#install) · [First moves](#first-moves) · [Patch tools](#patch-tools) · [Ammann lines](#ammann-lines) · [Build from source](#local-development)
 
@@ -25,16 +25,17 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | Action | Control |
 | --- | --- |
 | Pick a tile | Click its picture or press its number (1–6) |
-| Place, erase or pan | P, E or H |
+| Place, erase or pan | P, E or H. With Q/E rotation enabled, X erases. |
 | Move a tile | Drag it. An invalid drop returns it to its starting position. |
-| Turn by 36°, 45° or 30° | R or ⇧R. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
+| Turn by 36°, 45° or 30° | R or ⇧R. Enable Q (left) and E (right) in Settings → General. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
+| Flip a mirrorable C4 or F4 tile | F on the brush, a selection or a dragged tile. |
 | Place freely | Hold Option to suspend snapping |
 | Remove a tile | Select it and press Delete, or right-click |
 | Inspect or copy exact coordinates | Right-click → Inspect, or select and press I |
 | Cancel a move or clear selection | Esc |
 | Toggle markings or lines | M or A |
 | Pan | Drag either scrollbar, hold Space and drag or scroll, or use two fingers away from placement choices. Space-scroll pans even over a choice. |
-| Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press F to fit. |
+| Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press ⇧F or ⌘0 to fit. |
 | Undo and redo | ⌘Z and ⇧⌘Z |
 | Save a JSON copy or open one | ⌘S and ⌘O |
 | Help | ⌘/ |
@@ -43,9 +44,11 @@ On launch, **See Updates** opens the notes for this build. From there you can vi
 
 Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Single-click a file to open it. Press ⌘B again to hide the browser. When you return, open folders stay expanded and the last saved or opened file is highlighted. You can also use **File → Open Recent** or drop a file or folder onto the window.
 
-Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile colors and outlines, hide the dot grid, or use monochrome Ammann lines. These preferences stay on this Mac.
+Use **Examples** at the top of the sidebar to load a sample. **Appearance** opens the tile colors, outlines and line options. **Settings → General** (⌘,) controls scroll cycling, Q/E rotation, contextual tips and **Show shortcut labels**. Hide the key labels for a quieter toolbar and palette. Shortcuts and tooltips still work. Tips for navigation, examples, cycling and decapods retire after you use those controls.
 
-**Cheer mode** in **Settings → General** offers Automatic, On and Off. Automatic uses local time from December 23 through January 2 inclusive. The running app wears a festive Dock icon and the tabletop becomes gingerbread. Thick Penrose rhombs get trees and thin ones get holly. The seasonal artwork stays out of saved files and vector exports.
+The **Festive Dock icon** defaults to Automatic from December 23 through January 2 inclusive, in local time. **Appearance → Cheer mode** independently enables trees on thick rhombs, holly on thin rhombs and the gingerbread tabletop. The skin starts off unless you previously chose On. Seasonal artwork stays out of saved files and vector exports.
+
+Expand **Statistics** for counts by tile type, holes, exposed edges, edge and vertex defects, and covered area. A hole is a bounded empty region. For an edge-to-edge board with C connected components, V vertices, E edges and T tiles, the count is E − V + C − T. Point contacts connect components. Exposed edges include hole rims. Area uses the actual polygons, with a long kite or dart edge, an uncut parent edge for C4/F4, or an ordinary tile edge as one unit.
 
 Opening a file replaces the entire workspace and can be undone. Choosing an example replaces only the current board. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
 
@@ -63,6 +66,19 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 **Show forced moves and dead ends** (⌘G) checks the exposed edges, including holes. A green plus indicates one strict fit and a red cross indicates none. The count deduplicates forced tiles fitting several edges. Place one tile or the current round, then review the updated choices. If forced tiles conflict, the app warns you and disables automatic placement.
 
+**Extend Ammann lines** adds a test on P3, P2, C4 and F4. It assumes that known lines continue straight across gaps on a common grid, including between disconnected pieces. Each candidate must carry the lines that cross its interior, and its own lines must agree with existing tiles. C4 and F4 can extrapolate red, blue or both independently of display settings. The two fitted A1 overlays and the square–triangle board retain local forcing only.
+
+- Try **Rhombs → Examples → Star**, then **Patch → Extend Ammann lines**. Arrows alone force zero tiles. Ten indigo edges together force five thin rhombs.
+- Indigo plus signs mark edges reduced to a single fit. **Strict** previews that fit first. Tab still offers the other local choices with a warning. A line conflict pauses automatic placement. Select **Local only** to ignore extrapolation.
+- This is a necessary consistency test, with floating-point tolerances on line offsets. It cannot guarantee an infinite continuation. A P2 dart’s transverse line may cross the tips of the adjacent kites without requiring an extra bar on an isolated kite.
+
+**Extend around defects** on Penrose rhombs tests exterior growth. Choose **Patch → Build decapod**, leave the center open, then choose **Patch → Extend around defects**. Switch between **Local only**, **Local + lines** and **Exterior lines** on the same patch.
+
+- Amber marks an empty, regular unit decagon with single arrows. The app skips its rim during automatic placement. Each line meeting its interior is tested independently on either side. All other gaps still transmit lines. Dashed red chords show marks that would miss across the core. Opposite signs on opposing sides align the offsets. A core can still be unfillable even when all offsets align.
+- Red hatching identifies tiles in an existing contradiction, candidate footprints where every fit fails the line test, and incompatible proposals. Both members of a conflicting pair are withheld. Red crosses indicate blocked or withheld edges. Ordinary crossings between different line directions are harmless.
+- **Place all** adds one round of compatible single fits. **Undecided edges** have several fits now and may become decided later. The test uses the current evidence only. It cannot establish a unique infinite exterior. Use Undo to replay a round or change your choice.
+- The protection is inferred from geometry on each pass. Manual placement inside a core removes that protection. The analysis stays out of board files and figure exports.
+
 **Inspect holes** lists simple closed gaps, draws the chosen boundary and lets you copy its counterclockwise word. Use **Find fill** to preview a strict local filling and **Place fill** to accept it. The search reports unresolved cases separately, including islands, holes larger than 64 tiles or 130 edges, and searches that exceed the work limit.
 
 **Build decapod** grows ten outward Conway worms around a regular decagonal hole. Choose a preset, paste ten signs, or flip individual arrows. Enter **Length L** and click **Use patch**. Undo restores the previous rhomb board in one step.
@@ -70,7 +86,7 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 - L counts complete three-rhomb hexagons per ray, including the two in the original collar. Long and short cells follow Fibonacci order (long → long short, short → long).
 - Choose 2–10,000. L = 2 gives the original 70 rhombs. The default L = 8 gives 250. The preview shows at most 20 cells per ray, while the count and the finished patch use the full length.
 - The exterior has 30L + 10 editable rhombs. **Include filling** adds 10 for a rotation of the cartwheel word. All other words leave the hole open. The patch need not extend to an infinite tiling.
-- Zoom in to see individual tiles and decorations on very long worms. Press F to fit the entire board.
+- Zoom in to see individual tiles and decorations on very long worms. Press ⇧F to fit the entire board.
 
 ## Geometry
 
@@ -90,18 +106,22 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 On these three boards, **Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings.
 
-### Boyle-Steinhardt C4 and F4
+An isolated Ammann–Beenker square carries its A1 markings through eight successive 45° turns. A connected patch uses a single shared grid. The square has only two distinct footprints for the local star and snapping tests.
+
+### Boyle’s C4 and Boyle’s F4
+
+Latham Boyle developed these two decorated tile sets after his joint work with Paul Steinhardt on the A1 grids.
 
 | Board | Pieces | Rotation |
 | --- | --- | --- |
 | C4 | Cut square, cut 45° rhomb, octagon | 45° |
 | F4 | Cut square, two triangle decorations, hexagon, two dodecagon decorations | 30° |
 
-- Click **Flip** to mirror an asymmetric decoration. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
+- Snapping tries both faces of an asymmetric tile, including during a drag. **Flip** still chooses a face manually. Option suspends snapping. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
 - **M** shows the edge markings. Match the number and direction of arrows, and on F4 the edge colors too. Check every shared segment, including those with color alone.
-- Toggle red and blue Ammann lines independently in **Markings**. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors under **Settings → Appearance**.
+- New boards start with both line layers hidden. Select **Off**, **Red**, **Blue** or **Both** under **Markings**. Saved boards retain their layer choices. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors under **Settings → Appearance**.
 - **Strict** checks both patterns across contacts and at occupied corners even when hidden. **Defect** allows broken lines. The checks are local and cannot guarantee an infinite continuation.
-- These experimental pieces and markings were reconstructed from reference diagrams. The cut radii are approximated in the lattice, with exact incidence on that lattice. Line offsets have a tolerance of 0.011 parent edges. See [Boyle and Steinhardt, §VI](https://arxiv.org/html/1608.08215v4#S6) for the two superimposed grids. The regression suite compares the edge symbols independently against the line checks on two-piece attachments.
+- These experimental pieces and markings were reconstructed from reference diagrams. The cut radii are approximated in the lattice, with exact incidence on that lattice. Line offsets have a tolerance of 0.011 parent edges. The regression suite compares the edge symbols independently against the line checks on two-piece attachments.
 
 ### Ammann lines
 
@@ -138,6 +158,7 @@ open Penrose.app
 ```
 
 - The independent geometry suite is an executable so it also runs on a Command Line Tools installation without XCTest.
+- Run `swift run -c release PenroseChecks --all-decapods` to compare first-round poses and interrupted chords for all 1,024 rim words at L = 2.
 - The debug UI check opens a temporary window, uses a separate in-memory document and saves app snapshots in `.build/`. It exercises the event handlers, matching rules, transformations and JSON round trips.
 - The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. See the [release guide](RELEASING.md) for universal builds, GitHub Releases and optional Sparkle updates.
 - To regenerate the checked-in icon, run `swift Scripts/Icon.swift`.

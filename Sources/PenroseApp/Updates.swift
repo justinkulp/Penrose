@@ -52,15 +52,17 @@ extension Updates {
         return """
         Local preview
 
-        • Set the length of all ten outward Conway worms in Patch → Build decapod.
+        • Expand Statistics for tile counts, holes, exposed edges, defects and area.
 
-        • Drag the scrollbars or hold Space while scrolling to pan over a placement choice.
+        • Choose Patch → Extend Ammann lines to find extra forced moves on Penrose, C4 and F4 boards.
 
-        • Explore Boyle-Steinhardt C4 and F4 in the Tiles menu. Switch the red and blue lines on independently, and flip tiles with mirrored markings.
+        • On rhomb boards, use Patch → Extend around defects to keep decapods open and see where placements conflict.
 
-        • Choose Automatic, On or Off for Cheer mode in Settings → General. Automatic runs December 23 through January 2.
+        • Boyle’s C4 and Boyle’s F4 now try both faces when dragging. New boards start with both line layers hidden.
 
-        • This build opens older boards and keeps a separate autosave. Save a new copy before sharing boards with an older version.
+        • Rotate a free Ammann–Beenker square through eight positions. Turn on Q/E rotation in Settings → General.
+
+        • The Dock icon changes December 23 through January 2. Choose Appearance for the optional Cheer skin.
         """
         #endif
     }

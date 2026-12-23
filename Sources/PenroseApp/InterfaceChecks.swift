@@ -6,6 +6,7 @@ import PenroseCore
 // Exercise actual AppKit event handlers without posting global events or
 // requiring Accessibility or Screen Recording permissions.
 @MainActor func checkInterface(_ studio: Studio) {
+    checkPreferences()
     func require(_ result: Bool, _ name: String) {
         if !result { fputs("Failed: \(name)\n", stderr); exit(1) }
         print("✓ " + name)
@@ -22,8 +23,8 @@ import PenroseCore
         canvas.mouseDown(with: event(.leftMouseDown, p, flags))
         canvas.mouseUp(with: event(.leftMouseUp, p, flags))
     }
-    func key(_ text: String, code: UInt16) {
-        canvas.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    func key(_ text: String, code: UInt16, flags: NSEvent.ModifierFlags = []) {
+        canvas.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: text, charactersIgnoringModifiers: text,
             isARepeat: false, keyCode: code)!)
@@ -75,7 +76,7 @@ import PenroseCore
         require(CheerMode.on.isEnabled(on: end, timeZone: zone) &&
                 !CheerMode.off.isEnabled(on: start, timeZone: zone), "Cheer overrides the calendar")
 
-        let previous = studio.preferences.cheerMode
+        let previous = studio.preferences.cheerEnabled
         let flags = studio.document
         require(studio.showsWelcome && !Updates.notes.isEmpty, "Welcome offers update notes on launch")
         studio.start(.decagon)
@@ -87,7 +88,7 @@ import PenroseCore
                            style: studio.preferences.style, cheer: studio.preferences.cheerEnabled)
                 .contains { $0.id.hasPrefix("cheer-") && !$0.path.isEmpty }
         }
-        studio.preferences.cheerMode = .on
+        studio.preferences.cheerEnabled = true
         require(decorated(.thick) && decorated(.thin) && !decorated(.kite), "Cheer decorates both P3 rhombs")
         let star = CheerArt.layers([Tile(.thick, turn: 1)]).first { $0.id == "cheer-star" }
         require((star?.path.boundingBoxOfPath.midY ?? 0) > Tile(.thick, turn: 1).center.y,
@@ -98,9 +99,9 @@ import PenroseCore
         snapshot("cheer-bars")
         studio.set(\.bars, false)
         studio.showsWelcome = false
-        studio.preferences.cheerMode = .off
+        studio.preferences.cheerEnabled = false
         require(!decorated(.thick) && !decorated(.thin), "Hide seasonal artwork")
-        studio.preferences.cheerMode = previous
+        studio.preferences.cheerEnabled = previous
         studio.undo()
         studio.set(\.marks, flags.marks)
         studio.set(\.bars, flags.bars)
@@ -218,6 +219,18 @@ import PenroseCore
         drag(center, center + CGPoint(x: 30, y: 30))
         require(length(point(studio.tiles[0]) - center - CGPoint(x: 30, y: 30)) < 1e-6, "Pan")
     }
+    require(!studio.needsTip(.examples) && !studio.needsTip(.cycle) && !studio.needsTip(.pan),
+            "Tips retire on using Examples, cycling and panning")
+    studio.preferences.showTips = false
+    require(!studio.needsTip(.decapod), "Tips can be hidden")
+    studio.preferences.showTips = true
+    require(studio.needsTip(.decapod), "Unseen tips return when enabled")
+    require(Family.boyleC4.title == "8-fold · Boyle’s C4" && Family.boyleF4.title == "12-fold · Boyle’s F4" &&
+            Family.boyleC4.rawValue == "boyleC4" && Family.boyleF4.rawValue == "boyleF4",
+            "Credit Boyle while keeping the saved family identifiers")
+    let oldDecorations = #"{"version":3,"family":"boyleC4","rhombs":[],"kites":[],"boyleC4":[],"strict":true,"marks":true,"bars":false}"#
+    let v3 = try? Workspace.read(Data(oldDecorations.utf8))
+    require(v3?.redBars == true && v3?.blueBars == true, "Old boards with implicit line layers still show both")
     // Literal legacy input guards against a coordinated encoder/decoder change.
     let legacy = #"{"version":2,"family":"octagonal","rhombs":[],"kites":[],"octagonal":[],"strict":true,"marks":false,"bars":true}"#
     let v2 = try? Workspace.read(Data(legacy.utf8))
@@ -239,8 +252,10 @@ import PenroseCore
                 return doc.redBars == red && doc.blueBars == blue && doc.bars == (red || blue) &&
                     ink.contains("ammann-red") == red && ink.contains("ammann-blue") == blue
             }
+            require(shows(false, false), "New decorated boards start with the lines hidden")
+            key("a", code: 0)
             require(shows(true, true) && studio.displayedGrid == nil, "Two local patterns · " + family.title)
-            studio.set(\.redBars, false)
+            studio.showPatterns(red: false, blue: true)
             require(shows(false, true), "Blue only · " + family.title)
             key("a", code: 0)
             require(shows(false, false), "Hide both patterns with A")
@@ -254,11 +269,24 @@ import PenroseCore
                     require(ids.isSuperset(of: ["arrow-cyan", "arrow-purple", "arrow-red"]), "F4 colored cuts")
                 }
                 snapshot(family.rawValue + "-arrows")
+                if family == .boyleF4 {
+                    let previousFrame = window.frame
+                    window.setContentSize(NSSize(width: 860, height: 622))
+                    snapshot("shortcuts-compact")
+                    studio.preferences.qeRotation = true
+                    snapshot("shortcuts-qe")
+                    studio.preferences.showShortcutLabels = false
+                    snapshot("shortcuts-hidden")
+                    studio.preferences.showShortcutLabels = true
+                    studio.preferences.qeRotation = false
+                    window.setFrame(previousFrame, display: true)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+                }
                 studio.set(\.marks, previousMarks)
             }
             key("a", code: 0)
             require(shows(true, true), "Show both patterns with A")
-            studio.set(\.blueBars, false)
+            studio.showPatterns(red: true, blue: false)
             require(shows(true, false), "Red only · " + family.title)
             studio.set(\.blueBars, true)
             require(studio.tiles == sample, "Changing patterns preserves the patch")
@@ -306,13 +334,83 @@ import PenroseCore
             }
             require(valid, "Valid " + example.rawValue + " · " + family.title)
         }
+        if family == .octagonal {
+            studio.start(nil)
+            key("e", code: 14)
+            require(studio.tool == .erase, "Classic E selects Erase")
+            studio.choose(.octSquare)
+            key("r", code: 15)
+            require(studio.turn == 1, "R turns the brush left")
+            key("R", code: 15, flags: .shift)
+            require(studio.turn == 0, "Shift-R turns the brush right")
+            studio.preferences.qeRotation = true
+            require(studio.preferences.leftKey == "Q" && studio.preferences.rightKey == "E" &&
+                    studio.preferences.shortcut(for: .erase) == "X", "Key labels follow Q/E controls")
+            studio.preferences.showShortcutLabels = false
+            key("e", code: 14)
+            require(studio.turn == 7 && studio.tool == .place, "E turns the brush right in Q/E mode")
+            key("q", code: 12)
+            require(studio.turn == 0, "Q turns it left")
+            click(canvas.viewPoint(.zero))
+            let square = studio.tiles[0]
+            click(point(square))
+            var turns = Set<Int>()
+            for _ in 0..<8 {
+                key("q", code: 12)
+                turns.insert(studio.selected?.turn ?? -1)
+            }
+            require(turns == Set(0..<8) && studio.selected == square, "Eight distinct square turns by keyboard")
+            key("x", code: 7)
+            require(studio.tool == .erase, "X selects Erase in Q/E mode")
+            studio.preferences.showShortcutLabels = true
+            studio.preferences.qeRotation = false
+            require(studio.preferences.leftKey == "R" && studio.preferences.rightKey == "⇧R" &&
+                    studio.preferences.shortcut(for: .erase) == "E", "Key labels follow classic controls")
+            let e = square.edges[0]
+            let snap = Preview(point: (e.a.point + e.b.point) * 0.5, scale: 100, patch: studio.patch,
+                               kind: .octSquare, turn: 6, strict: true, dragging: false, free: false)
+            require(snap.tile?.turn == 6 && snap.tile?.matchingPose == studio.patch.placements(
+                    on: e, kind: .octSquare, strict: true).first, "Square snap preserves its decorated turn")
+        }
+        if family.isBoyle {
+            // Withhold a mirrored tile from the canonical sample. Move
+            // the other face from open space into its exact footprint.
+            let target = sample[2]
+            var rest = sample
+            rest.remove(at: 2)
+            let loose = Tile(target.kind, at: Vertex(7, 0, 0, 0, order: family.order),
+                             turn: target.turn, mirrored: !target.mirrored)
+            let before = rest + [loose]
+            studio.edit(before, fit: true)
+            drag(point(loose), point(target))
+            require(studio.tiles == rest + [target], "Drag automatically flips into a strict gap · " + family.title)
+            studio.undo()
+            require(studio.tiles == before, "Undo restores the original face and position")
+            studio.edit(Array(sample.prefix(12)), fit: true)
+            studio.showAnalysis(true, extrapolating: .red)
+            let red = studio.analysis?.lineMoves ?? []
+            studio.showAnalysis(true, extrapolating: .blue)
+            let blue = studio.analysis?.lineMoves ?? []
+            require(red != blue, "Red and blue constrain different fits · " + family.title)
+            key("a", code: 0)
+            require(studio.inference == .blue && studio.analysis?.lineMoves == blue, "Hiding lines preserves inference")
+            key("a", code: 0)
+            studio.showAnalysis(false)
+        }
         let numberKeys: [UInt16] = [18, 19, 20, 21, 23, 22]
         for (i, kind) in family.kinds.enumerated() {
             studio.start(nil)
             key(String(i + 1), code: numberKeys[i])
             require(studio.brush == kind, "Choose \(kind.title) with \(i + 1)")
             require(studio.canFlip == kind.canMirror && !studio.isFlipped, "Initial face of " + kind.title)
-            if kind.canMirror { studio.flip() }
+            let fittedScale = canvas.scale
+            canvas.zoom(by: 1.25)
+            key("f", code: 3)
+            require(studio.isFlipped == kind.canMirror && canvas.scale == fittedScale * 1.25,
+                    "F flips only mirrorable brushes and preserves zoom · " + kind.title)
+            key("F", code: 3, flags: .shift)
+            require(canvas.scale == fittedScale && studio.isFlipped == kind.canMirror,
+                    "Shift-F fits without changing the brush face · " + kind.title)
             let center = canvas.viewPoint(.zero)
             click(center)
             guard let tile = studio.tiles.first else { require(false, "Missing tile"); return }
@@ -321,15 +419,24 @@ import PenroseCore
             require(tile.mirrored == kind.canMirror, "Brush face retained for " + kind.title)
             if kind.canMirror {
                 click(point(tile))
-                studio.flip()
+                key("f", code: 3)
                 require(studio.selected?.mirrored == false && studio.selected?.vertices == tile.vertices,
-                        "Flip selected markings in place · " + kind.title)
+                        "F flips selected markings in place · " + kind.title)
                 studio.undo()
                 require(studio.tiles == [tile], "Undo flip")
                 studio.redo()
                 require(studio.tiles.first?.mirrored == false, "Redo flip")
                 studio.undo()
                 studio.choose(kind) // Drag with the opposite face active on the brush.
+                let drop = point(tile) + CGPoint(x: 110, y: 0)
+                canvas.mouseDown(with: event(.leftMouseDown, point(tile)))
+                canvas.mouseDragged(with: event(.leftMouseDragged, drop))
+                key("f", code: 3)
+                require(canvas.preview?.tile?.mirrored == false && !studio.brushMirrored,
+                        "Flip the drag preview independently of the brush")
+                canvas.mouseUp(with: event(.leftMouseUp, drop))
+                require(studio.tiles.first?.mirrored == false, "Drop the flipped tile")
+                studio.undo()
                 drag(point(tile), point(tile) + CGPoint(x: 110, y: 0))
                 require(studio.tiles.first?.mirrored == true && studio.tiles.first?.origin != tile.origin,
                         "Drag preserves the flipped marking · " + kind.title)
@@ -403,6 +510,85 @@ import PenroseCore
         }
     } catch { require(false, "Transform failed \(error)") }
     studio.switchTo(.rhombs)
+    studio.start(.star)
+    let star = studio.tiles
+    studio.showAnalysis(true)
+    require(studio.analysis?.moves.isEmpty == true, "Star is locally undecided")
+    studio.showAnalysis(true, extrapolating: .all)
+    require(studio.analysis?.lineMoves.count == 5 && studio.inferredFits.count == 10,
+            "Extrapolation forces five thin rhombs across ten edges")
+    studio.statisticsVisible = true
+    snapshot("line-forcing")
+    let rim = studio.patch.boundary[0]
+    let midpoint = canvas.viewPoint((rim.a.point + rim.b.point) * 0.5)
+    canvas.mouseMoved(with: event(.mouseMoved, midpoint))
+    require(canvas.preview?.tile?.kind == .thin && canvas.preview?.choices.count == 2,
+            "Line-based preview keeps both local alternatives")
+    key("\t", code: 48)
+    require(canvas.preview?.tile?.kind == .thick && studio.hintIsError,
+            "Manual override warns before breaking a line")
+    studio.placeForced(all: true)
+    require(Set(studio.tiles) == Set(Example.decagon.tiles(.rhombs)), "Apply the five inferred placements")
+    studio.undo()
+    require(studio.tiles == star && studio.analysis?.lineMoves.count == 5, "Undo recomputes line hints")
+    let conflict = [Tile(.thick), Tile(.thick, at: Vertex(-2, 0, -2, 0), turn: 5)]
+    studio.edit(conflict)
+    require(studio.analysis?.lineConflict == true && studio.analysis?.moves.isEmpty == false, "Detect conflicting suggestions")
+    studio.placeForced(all: true)
+    studio.placeForced(all: false)
+    require(studio.tiles == conflict, "Conflicting suggestions cannot be auto-placed")
+    studio.undo()
+    studio.statisticsVisible = false
+    studio.showAnalysis(false)
+    do {
+        func awaitExterior() {
+            let deadline = Date().addingTimeInterval(6)
+            while studio.analysis == nil && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            require(studio.analysis?.exterior != nil, "Exterior analysis completed")
+        }
+        let collar = Decapod.exterior("-+-++--+--")
+        let rim = HoleSolver.holes(in: collar)[0].edges
+        studio.installRhombs(collar)
+        studio.showAnalysis(true, extrapolating: .exterior)
+        awaitExterior()
+        require(studio.analysis?.exterior?.interruptions.count == 2 && studio.inferredFits.count == 30,
+                "One flipped ray interrupts two continuations but leaves all 30 exterior fits")
+        let mid = canvas.viewPoint((rim[0].a.point + rim[0].b.point) * 0.5)
+        canvas.mouseMoved(with: event(.mouseMoved, mid))
+        require(studio.hintIsError && !studio.inferredFits.keys.contains(rim[0].reversed),
+                "Warn about manual placement on the protected rim")
+        canvas.resetInput()
+        snapshot("exterior")
+        studio.placeForced(all: true)
+        awaitExterior()
+        require(studio.tiles.count == 100 && studio.analysis?.exterior?.cores.first?.edges == rim,
+                "Place a full exterior round without changing the core")
+        studio.undo()
+        awaitExterior()
+        require(studio.tiles == collar && studio.inferredFits.count == 30, "Undo exterior round")
+        studio.placeForced(all: false)
+        awaitExterior()
+        require(studio.tiles.count == 71 && studio.analysis?.exterior?.cores.first?.edges == rim,
+                "Place one exterior tile")
+        let wrong = Tile(.thin, at: Vertex(2, -2, -1, -3), turn: 2)
+        let collision = Decapod.exterior("++++++++++") + [wrong]
+        studio.edit(collision, fit: true)
+        awaitExterior()
+        let allowed = studio.analysis!.moves
+        require(studio.analysis!.lineConflict && studio.analysis!.canPlace &&
+                studio.analysis!.exterior!.collisions.contains(wrong), "Localize a same-side contradiction")
+        snapshot("exterior-collision")
+        studio.placeForced(all: true)
+        awaitExterior()
+        require(studio.tiles == collision + allowed && studio.patch.mismatchedEdges.isEmpty,
+                "A collision elsewhere permits one compatible round")
+        studio.undo()
+        studio.showAnalysis(false)
+        require(studio.tiles == collision && studio.analysis == nil && studio.inferredFits.isEmpty,
+                "Dismiss exterior analysis during a background check")
+    }
     studio.start(.rosette)
     let intact = Set(studio.tiles)
     studio.remove(0)

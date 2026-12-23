@@ -43,8 +43,16 @@ struct PatchActions: View {
         }.disabled(studio.tiles.isEmpty)
         if !studio.family.isBoyle { Divider() }
         Toggle("Show forced moves and dead ends", isOn: Binding(
-            get: { studio.analysis != nil }, set: { studio.showAnalysis($0) }))
+            get: { studio.analysisEnabled }, set: { studio.showAnalysis($0) }))
             .keyboardShortcut("g", modifiers: [.command])
+        if AmmannInference.all.supports(studio.family) {
+            Button("Extend Ammann lines") { studio.showAnalysis(true, extrapolating: .all) }
+                .help("Look for extra forced moves by extending lines across gaps")
+        }
+        if studio.family == .rhombs {
+            Button("Extend around defects") { studio.showAnalysis(true, extrapolating: .exterior) }
+                .help("Stop Ammann lines at decapods and show where exterior fits collide")
+        }
         if !studio.family.isBoyle {
             Divider()
             Button { studio.holesVisible = true } label: {
@@ -52,7 +60,7 @@ struct PatchActions: View {
             }.disabled(studio.tiles.isEmpty)
         }
         if studio.family.isPenrose {
-            Button { studio.decapodVisible = true } label: {
+            Button { studio.learned(.decapod); studio.decapodVisible = true } label: {
                 Label("Build decapod…", systemImage: "seal")
             }
         }
@@ -182,31 +190,105 @@ struct TransformSheet: View {
 
 struct FitBar: View {
     @ObservedObject var studio: Studio
-    let info: BoundaryAnalysis
+
     var body: some View {
-        HStack(spacing: 10) {
-            Label("\(info.moves.count) forced", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(Color.pine).help("Distinct tiles that are the only local fit on an edge")
-            Label("\(info.blockedEdges.count) blocked", systemImage: "xmark.circle.fill")
-                .foregroundStyle(info.blockedEdges.isEmpty ? Color.quiet : .warning)
-                .help("Exposed edges with no match in Strict mode")
-            Divider().frame(height: 16)
-            if info.forcedConflict {
-                Text("Forced moves conflict").foregroundStyle(Color.warning)
+        VStack(spacing: 0) {
+            actions
+            if studio.inference == .exterior {
+                // Reserve the row during background calculations so the
+                // board doesn't jump after each round or undo.
+                Group {
+                    if let info = studio.analysis, let report = info.exterior {
+                        legend(info, report)
+                    } else {
+                        Color.clear
+                    }
+                }.frame(height: 28)
+            }
+        }
+        .background(Color.shell)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if AmmannInference.all.supports(studio.family) {
+                Picker("Force by", selection: Binding(get: { studio.inference }, set: {
+                    studio.showAnalysis(true, extrapolating: $0)
+                })) {
+                    Text("Local only").tag(AmmannInference.off)
+                    Text(studio.family.isBoyle ? "Local + both" : "Local + lines").tag(AmmannInference.all)
+                    if studio.family == .rhombs {
+                        Text("Exterior lines").tag(AmmannInference.exterior)
+                    }
+                    if studio.family.isBoyle {
+                        Text("Local + red").tag(AmmannInference.red)
+                        Text("Local + blue").tag(AmmannInference.blue)
+                    }
+                }
+                .labelsHidden().frame(width: 118)
+                .help(studio.family == .rhombs
+                      ? "Local + lines tests one grid. Exterior lines stop at open decapods and skip conflicting moves."
+                      : "Extend Ammann lines across gaps on one grid. Visible lines are independent.")
+            }
+            if let info = studio.analysis {
+                counts(info)
+                Spacer(minLength: 0)
+                if info.exterior == nil && (info.lineConflict || info.forcedConflict) {
+                    Text(info.lineConflict ? "Line conflict" : "Forced moves conflict")
+                        .foregroundStyle(Color.warning)
+                        .help("These constraints are inconsistent. Automatic placement is paused.")
+                    if studio.family == .rhombs {
+                        Button("Try exterior") { studio.showAnalysis(true, extrapolating: .exterior) }
+                    }
+                } else {
+                    Button("Place one") { studio.placeForced(all: false) }.disabled(!info.canPlace)
+                    Button("Place all") { studio.placeForced(all: true) }.disabled(!info.canPlace)
+                        .help("Place this round of compatible tiles, then recalculate")
+                }
             } else {
-                Button("Place one") { studio.placeForced(all: false) }.disabled(info.moves.isEmpty)
-                Button("Place all") { studio.placeForced(all: true) }.disabled(info.moves.isEmpty)
-                    .help("Place this round of forced tiles, then recalculate")
+                ProgressView().controlSize(.small)
+                Text("Checking edges…")
+                Spacer()
             }
             Button { studio.showAnalysis(false) } label: {
                 Image(systemName: "xmark").frame(width: 20, height: 20)
-            }.buttonStyle(.plain).help("Hide local fits")
+            }.buttonStyle(.plain).help("Hide forced moves")
         }
-        .font(.system(size: 12, weight: .semibold)).controlSize(.small)
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 9)
-        .background(Color.shell, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.rule).allowsHitTesting(false))
-        .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
-        .padding(10)
+        .font(.system(size: 12, weight: .semibold)).controlSize(.small).lineLimit(1)
+        .padding(.horizontal, 12).frame(height: 39).background(Color.shell)
+    }
+
+    private func legend(_ info: BoundaryAnalysis, _ report: ExteriorReport) -> some View {
+        let open = studio.patch.boundary.count - report.rim.count - info.forcedEdges.count - info.blockedEdges.count
+        return HStack(spacing: 13) {
+            Label(report.cores.count == 1 ? "1 core" : "\(report.cores.count) cores", systemImage: "seal.fill")
+                .foregroundStyle(Color(red: 0.60, green: 0.34, blue: 0.04))
+                .help("Amber decapods stay empty. Lines on opposite sides are tested separately.")
+            Label("\(report.interruptions.count) interrupted", systemImage: "line.diagonal")
+                .foregroundStyle(report.interruptions.isEmpty ? Color.quiet : .warning)
+                .help("Dashed chords show rim marks that would miss their opposite mark across a decapod.")
+            Label("\(report.collisions.count) flagged", systemImage: "square.fill.on.square.fill")
+                .foregroundStyle(report.collisions.isEmpty ? Color.quiet : .warning)
+                .help("Hatching marks existing or proposed tiles in conflict. Neither side of a conflicting pair is placed automatically.")
+            Spacer(minLength: 0)
+            Text(open == 1 ? "1 undecided edge" : "\(open) undecided edges")
+                .help("These edges have multiple fits this round. Later placements may narrow the choices.")
+        }
+        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.quiet)
+        .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 14).padding(.bottom, 5)
+    }
+
+    @ViewBuilder private func counts(_ info: BoundaryAnalysis) -> some View {
+        Label("\(info.moves.count - info.lineMoves.count) local", systemImage: "plus.circle.fill")
+            .foregroundStyle(Color.pine).help("Distinct tiles forced by local contacts")
+        if studio.inference != .off {
+            Text("+ \(info.lineMoves.count) by lines").foregroundStyle(Color.indigo)
+                .help("Additional tiles forced by straight lines. Indigo marks edges narrowed to one fit.")
+        }
+        Label("\(info.blockedEdges.count) blocked", systemImage: "xmark.circle.fill")
+            .foregroundStyle(info.blockedEdges.isEmpty ? Color.quiet : .warning)
+            .help(info.exterior == nil
+                  ? "\(info.lineBlockedEdges.count) of these edges lost all their local fits when lines were extended."
+                  : "Edges with no fit or a withheld move. \(info.lineBlockedEdges.count) lost every fit to extended lines.")
     }
 }

@@ -16,7 +16,7 @@ public enum HoleSolver {
         return holes(in: Patch(tiles), family: family)
     }
 
-    fileprivate static func holes(in patch: Patch, family: Family) -> [Hole] {
+    static func holes(in patch: Patch, family: Family) -> [Hole] {
         let order = family.order * (family.isBoyle ? 2 : 1), half = order / 2
         let boundary = patch.boundary.map(\.reversed)
         let outgoing = Dictionary(grouping: boundary, by: \.a)

@@ -20,7 +20,7 @@ public extension Tile {
 }
 
 /// Local frames follow the polygonal rows of C4tiles5 and F4tiles2.
-/// The second grid has its own spacings (Boyle–Steinhardt §VI).
+/// Latham Boyle’s later C4 and F4 markings use two distinct patterns.
 /// These are reconstructed motifs, not a proof of global extendibility.
 private enum BoyleArt {
     static let catalogue: [Kind: [[BoyleLine]]] = {

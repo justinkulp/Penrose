@@ -10,8 +10,8 @@ extension Family {
         case .octagonal: return "8 · Ammann–Beenker"
         case .socolar: return "12 · Socolar"
         case .squareTriangle: return "12 · Square–triangle"
-        case .boyleC4: return "Boyle-Steinhardt C4"
-        case .boyleF4: return "Boyle-Steinhardt F4"
+        case .boyleC4: return "8-fold · Boyle’s C4"
+        case .boyleF4: return "12-fold · Boyle’s F4"
         }
     }
     var degrees: Int { 360 / order }

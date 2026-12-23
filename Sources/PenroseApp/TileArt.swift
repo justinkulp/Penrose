@@ -93,7 +93,6 @@ enum TileArt {
     static let ink = rgb(0x203847)
     private static let paper = rgb(0xF9F8F4)
     private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4, 0x846307].map(rgb)
-    private static let phi = (1 + CGFloat(5).squareRoot()) / 2
 
     /// One named compound path per paint operation. The board and both
     /// vector formats consume the very same curves and line widths.
@@ -359,42 +358,8 @@ enum TileArt {
 
     private typealias Segment = (normal: Int, a: CGPoint, b: CGPoint)
 
-    /// Each bar has two endpoints labelled by the same unoriented normal.
-    /// Indices are in 36° increments modulo 5. Distances are fractions of
-    /// the edge measured from the tail (P3) or T (P2).
     private static func segments(_ edges: [Edge], family: Family) -> [Segment] {
-        var first = [CGPoint?](repeating: nil, count: 5)
-        var result = [Segment]()
-        for edge in edges {
-            let a = (edge.tag > 0 ? edge.a : edge.b).point
-            let b = (edge.tag > 0 ? edge.b : edge.a).point
-            func mark(_ offset: Int, _ fraction: CGFloat) {
-                let i = (edge.direction + offset + 5) % 5
-                let p = point(a, b, fraction)
-                if let q = first[i] {
-                    result.append((i, q, p))
-                } else {
-                    first[i] = p
-                }
-            }
-            if family == .rhombs {
-                if abs(edge.tag) == 1 {
-                    mark(0, 1 / (4 * phi))
-                    mark(-2, 0.5)
-                    mark(2, 0.5)
-                } else {
-                    mark(-4, 1 - phi / 2)
-                    mark(4, 1 - phi / 2)
-                }
-            } else if abs(edge.tag) == 1 {
-                // P2 long edges carry two lines with normals ±36° away.
-                mark(-1, 1 - phi / 2)
-                mark(1, 1 - phi / 2)
-            } else {
-                mark(0, 0.25)
-            }
-        }
-        return result
+        PenroseBars.segments(edges, family: family)
     }
 
     /// In all 40 poses, check every normal and reverse every shared-edge

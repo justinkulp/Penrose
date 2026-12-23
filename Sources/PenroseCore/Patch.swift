@@ -110,7 +110,7 @@ public struct Patch: Sendable {
             if family == .kites && abs(side.tag) != abs(edge.tag) { continue }
             // The unmarked regular polygons have one fit per side. A
             // rhombus has two distinct fits, related by reflection.
-            let turn = modulo(target - side.direction, kind.orientationCount)
+            let turn = modulo(target - side.direction, kind.matchingOrientationCount)
             guard seen.insert(turn).inserted else { continue }
             let rotated = Tile(kind, turn: turn)
             guard let join = rotated.edges.first(where: { $0.direction == target }) else { continue }

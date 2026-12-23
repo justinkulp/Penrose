@@ -122,9 +122,19 @@ public enum OtherTilings {
         return children
     }
 
+    private static let singleSquarePhase = Cut.fitting([Tile(.octSquare)])?.phase
+
     /// Keep the inflation and drawing conventions for the two embeddings
     /// and the two Socolar residues in one place.
     static func gridPhase(_ tiles: [Tile]) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
+        // An isolated square has no neighbours to constrain its decoration.
+        // Rotate the original A1 phase in internal space, ζ ↦ ζ³. Connected
+        // pieces still share one compatible phase across every seam.
+        if tiles.count == 1, let tile = tiles.first, tile.kind == .octSquare,
+           let p = singleSquarePhase {
+            let r = Vertex.unit(3 * tile.turn, order: 8).point
+            return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, 1, 1)
+        }
         guard !tiles.isEmpty, let cut = Cut.fitting(tiles) else { return nil }
         return (cut.origin, CGFloat(cut.phase.x), CGFloat(cut.phase.y), cut.m, cut.n)
     }
@@ -186,7 +196,7 @@ public enum OtherTilings {
 
         static func fitting(_ tiles: [Tile]) -> Cut? {
             let vertices = Set(tiles.flatMap(\.vertices))
-            let anchor = tiles[0].origin
+            let anchor = tiles[0].matchingPose.origin
             let classes = anchor.order == 8 ? [(1,1)] : [(1,1),(1,2),(2,1),(2,2)]
             for (m,n) in classes {
                 let trial = Cut(origin: anchor, phase: .zero, m: m, n: n)
@@ -227,7 +237,7 @@ public enum OtherTilings {
                 }
                 guard zip(normals, limits).allSatisfy({ dot(p, $0) < $1 - 1e-10 }) else { continue }
                 var cut = Cut(origin: anchor, phase: p, m: m, n: n)
-                if tiles.allSatisfy({ (try? cut.star($0.origin).contains($0)) == true }) {
+                if tiles.allSatisfy({ (try? cut.star($0.origin).contains($0.matchingPose)) == true }) {
                     cut.stars.removeAll()
                     return cut
                 }
@@ -256,7 +266,7 @@ public enum OtherTilings {
                 } else if span == order / 2 - 1 {
                     result.append(Tile(rhomb, at: v + .unit(next, order: order), turn: k-1))
                 } else if span == order / 4 {
-                    result.append(Tile(square, at: v, turn: k))
+                    result.append(Tile(square, at: v, turn: k).matchingPose)
                 } else if order == 12 && span == 4 {
                     result.append(Tile(.hexagon, at: v, turn: k))
                 } else { throw failure }
