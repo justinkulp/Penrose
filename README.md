@@ -95,7 +95,7 @@ open Penrose.app
 
 - The independent geometry suite is an executable so it also runs on a Command Line Tools installation without XCTest.
 - The debug UI check opens a temporary window, uses a separate in-memory document and saves app snapshots in `.build/`. It exercises the event handlers, matching rules, transformations and JSON round trips.
-- The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. Public distribution and notarization are separate steps.
+- The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. The planned distribution channel is GitHub Releases. Builds use ad-hoc signing without Apple notarization, so macOS may display a [first-open warning](https://support.apple.com/en-us/102445).
 - To regenerate the checked-in icon, run `swift Scripts/Icon.swift`.
 
 `Sources/PenroseCore` holds the lattice and matching engine. `Sources/PenroseApp` holds the window, gestures, rendering, examples and document state. See [AGENTS.md](AGENTS.md) for conventions and contributor guidance.
