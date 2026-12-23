@@ -19,7 +19,7 @@ fi
 out="$app/Contents"
 plist="$out/Info.plist"
 mkdir -p "$out/MacOS" "$out/Resources"
-install -m 644 Resources/{Penrose.icns,ReleaseNotes.txt} "$out/Resources/"
+install -m 644 Resources/{Penrose.icns,Cheer.png,ReleaseNotes.txt} "$out/Resources/"
 install -m 644 Resources/Info.plist "$plist"
 
 args=(-c release --product Penrose)

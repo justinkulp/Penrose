@@ -17,7 +17,7 @@ public enum HoleSolver {
     }
 
     fileprivate static func holes(in patch: Patch, family: Family) -> [Hole] {
-        let order = family.order, half = order / 2
+        let order = family.order * (family.isBoyle ? 2 : 1), half = order / 2
         let boundary = patch.boundary.map(\.reversed)
         let outgoing = Dictionary(grouping: boundary, by: \.a)
         var unvisited = Set(boundary)
@@ -68,7 +68,11 @@ public struct Hole: Sendable {
     /// For unmarked families each entry gives a directed edge angle.
     public var word: String {
         if !family.isPenrose {
-            return edges.map { "\($0.direction * 360 / family.order)°" }.joined(separator: " ")
+            return edges.map { edge in
+                let numerator = edge.direction * 360
+                if numerator.isMultiple(of: edge.directionOrder) { return "\(numerator / edge.directionOrder)°" }
+                return "\(Double(numerator) / Double(edge.directionOrder))°"
+            }.joined(separator: " ")
         }
         let letters = ["A", "B", "C", "D", "E"]
         return edges.map { edge in
@@ -117,6 +121,7 @@ public struct Hole: Sendable {
                 ? [.thick: a / 2, .thin: b / 2]
                 : [.kite: (a + b) / 2, .dart: a / 2]
             return counts.values.allSatisfy { $0 >= 0 } ? [counts] : []
+        case .boyleC4, .boyleF4: return []
         case .octagonal:
             // 2 area = a + b/√2.
             let a = m[2], b = m[1] + m[3]
@@ -141,7 +146,7 @@ public struct Hole: Sendable {
     /// Search simple, island-free holes. Only exhaustively failed searches
     /// or impossible areas yield .impossible. Limits and stale rims do not.
     public func solve(against tiles: [Tile]) -> FillResult {
-        guard edges.count <= 130, tiles.allSatisfy({ $0.kind.family == family }) else {
+        guard !family.isBoyle, edges.count <= 130, tiles.allSatisfy({ $0.kind.family == family }) else {
             return .inconclusive
         }
         let board = Patch(tiles)

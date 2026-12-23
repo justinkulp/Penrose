@@ -36,21 +36,105 @@ import Sparkle
     #endif
 }
 
-struct UpdatePane: View {
-    @ObservedObject var updates: Updates
-    @State private var showingNotes = false
-
-    private var version: String {
+extension Updates {
+    static var version: String {
         guard let info = Bundle.main.infoDictionary,
               let version = info["CFBundleShortVersionString"] as? String,
               let build = info["CFBundleVersion"] as? String else { return "Development build" }
         return "Version \(version) (\(build))"
     }
 
-    private var notes: String? {
-        guard let file = Bundle.main.url(forResource: "ReleaseNotes", withExtension: "txt") else { return nil }
-        return try? String(contentsOf: file, encoding: .utf8)
+    static var notes: String {
+        #if PENROSE_SPARKLE
+        guard let file = Bundle.main.url(forResource: "ReleaseNotes", withExtension: "txt") else { return version }
+        return (try? String(contentsOf: file, encoding: .utf8)) ?? version
+        #else
+        return """
+        Local preview
+
+        • Set the length of all ten outward Conway worms in Patch → Build decapod.
+
+        • Drag the scrollbars or hold Space while scrolling to pan over a placement choice.
+
+        • Explore Boyle-Steinhardt C4 and F4 in the Tiles menu. Switch the red and blue lines on independently, and flip tiles with mirrored markings.
+
+        • Choose Automatic, On or Off for Cheer mode in Settings → General. Automatic runs December 23 through January 2.
+
+        • This build opens older boards and keeps a separate autosave. Save a new copy before sharing boards with an older version.
+        """
+        #endif
     }
+}
+
+struct WelcomeCard: View {
+    @ObservedObject var updates: Updates
+    let dismiss: () -> Void
+    @State private var showingNotes = false
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Miniature(tiles: Example.decagon.tiles(.rhombs)).frame(width: 37, height: 37)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Welcome to Penrose").font(.system(size: 14, weight: .semibold, design: .rounded))
+                Button { showingNotes = true } label: {
+                    HStack(spacing: 4) {
+                        Text("See Updates")
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(Color.pine).font(.system(size: 12, weight: .medium))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $showingNotes) { UpdateDetails(updates: updates) }
+            }
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.quiet).frame(width: 22, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss welcome").accessibilityLabel("Dismiss welcome")
+        }
+        .padding(.vertical, 12).padding(.leading, 14).padding(.trailing, 8)
+        .background(Color.shell, in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.rule))
+        .shadow(color: Color.ink.opacity(0.12), radius: 9, y: 3)
+    }
+}
+
+private struct UpdateDetails: View {
+    @ObservedObject var updates: Updates
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("What’s New in Penrose").font(.title2.bold())
+            ScrollView {
+                Text(verbatim: Updates.notes).lineSpacing(3).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            HStack {
+                #if PENROSE_SPARKLE
+                Button("Check for Updates…") {
+                    dismiss()
+                    updates.check()
+                }.disabled(!updates.canCheck)
+                #else
+                Link(destination: URL(string: "https://github.com/justinkulp/Penrose/releases")!) {
+                    Label("View GitHub Releases", systemImage: "arrow.up.right.square")
+                }
+                #endif
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24).frame(width: 435, height: 375)
+    }
+}
+
+struct UpdatePane: View {
+    @ObservedObject var updates: Updates
+    @State private var showingNotes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -59,27 +143,11 @@ struct UpdatePane: View {
                     .resizable().frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Penrose").font(.headline)
-                    Text(version).font(.callout).foregroundStyle(Color.quiet)
+                    Text(Updates.version).font(.callout).foregroundStyle(Color.quiet)
                 }
                 Spacer()
-                if let notes {
-                    Button("Release Notes") { showingNotes = true }
-                        .sheet(isPresented: $showingNotes) {
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text("Release Notes").font(.title2.bold())
-                                ScrollView {
-                                    Text(verbatim: notes).lineSpacing(3).textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                HStack {
-                                    Spacer()
-                                    Button("Done") { showingNotes = false }
-                                        .keyboardShortcut(.defaultAction)
-                                }
-                            }
-                            .padding(24).frame(width: 400, height: 320)
-                        }
-                }
+                Button("Release Notes") { showingNotes = true }
+                    .sheet(isPresented: $showingNotes) { UpdateDetails(updates: updates) }
             }
             Divider()
             #if PENROSE_SPARKLE

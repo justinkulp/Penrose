@@ -8,12 +8,13 @@ import PenroseCore
 
     var body: some Scene {
         Window("Penrose", id: "table") {
-            Workbench(studio: studio)
+            Workbench(studio: studio, updates: updates)
                 .frame(minWidth: 860, minHeight: 622)
                 .ignoresSafeArea()
                 .preferredColorScheme(.light)
                 .onAppear {
                     NSApp.setActivationPolicy(.regular)
+                    studio.preferences.startCheer()
                     NSApp.activate(ignoringOtherApps: true)
                     #if DEBUG
                     if CommandLine.arguments.contains("--check-ui") {
@@ -77,8 +78,19 @@ private struct TableCommands: Commands {
             Divider()
             Button("Rotate Left \(studio.family.degrees)°") { studio.rotate(1) }.keyboardShortcut("[")
             Button("Rotate Right \(studio.family.degrees)°") { studio.rotate(-1) }.keyboardShortcut("]")
+            if studio.family.isBoyle {
+                Button(studio.selected == nil ? "Flip Brush" : "Flip Selected Tile", action: studio.flip)
+                    .disabled(!studio.canFlip)
+            }
             Button("Remove Tile") { studio.remove(studio.selection) }.disabled(studio.selected == nil)
             Button("Inspect Tile…") { studio.inspection = studio.selected }.disabled(studio.selected == nil)
+            if studio.family.isBoyle {
+                Divider()
+                Toggle("Red Ammann pattern", isOn: Binding(get: { studio.document.redBars },
+                                                           set: { studio.set(\.redBars, $0) }))
+                Toggle("Blue Ammann pattern", isOn: Binding(get: { studio.document.blueBars },
+                                                            set: { studio.set(\.blueBars, $0) }))
+            }
             Divider()
             ForEach(Example.choices(studio.family), id: \.self) { example in
                 Button("Load \(example.rawValue)") { studio.start(example) }
@@ -137,6 +149,7 @@ struct IconButton: View {
 
 struct Workbench: View {
     @ObservedObject var studio: Studio
+    @ObservedObject var updates: Updates
 
     var body: some View {
         VStack(spacing: 0) {
@@ -152,6 +165,12 @@ struct Workbench: View {
                     CanvasHost(studio: studio)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
+                        .overlay(alignment: .bottomTrailing) {
+                            if studio.showsWelcome {
+                                WelcomeCard(updates: updates) { studio.showsWelcome = false }
+                                    .padding(16)
+                            }
+                        }
                         .overlay(alignment: .top) {
                             if let info = studio.analysis { FitBar(studio: studio, info: info) }
                         }
@@ -175,7 +194,11 @@ struct Workbench: View {
         .sheet(item: $studio.operation) { TransformSheet(studio: studio, operation: $0) }
         .sheet(isPresented: $studio.helpVisible) { Guide() }
         .sheet(isPresented: Binding(get: { studio.inspection != nil }, set: { if !$0 { studio.inspection = nil } })) {
-            if let tile = studio.inspection { Inspector(tile: tile, style: studio.preferences.style) }
+            if let tile = studio.inspection {
+                Inspector(tile: tile, style: studio.preferences.style,
+                          redBars: studio.document.redBars, blueBars: studio.document.blueBars,
+                          marks: studio.document.marks)
+            }
         }
     }
 
@@ -246,7 +269,7 @@ struct Workbench: View {
             Spacer(minLength: 4)
             HStack(spacing: 0) {
                 IconButton("minus", "Zoom out  −") { studio.canvas?.zoom(by: 1/1.2) }
-                Button("\(studio.zoom)%") { studio.canvas?.zoom(by: 100 / (studio.canvas?.scale ?? 100)) }
+                Button(studio.zoom == 0 ? "<1%" : "\(studio.zoom)%") { studio.canvas?.zoom(by: 100 / (studio.canvas?.scale ?? 100)) }
                     .buttonStyle(.plain).monospacedDigit().frame(width: 47).help("Actual size")
                 IconButton("plus", "Zoom in  +") { studio.canvas?.zoom(by: 1.2) }
                 Color.rule.frame(width: 1, height: 17).padding(.horizontal, 6)

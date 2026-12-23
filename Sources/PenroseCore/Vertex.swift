@@ -45,6 +45,16 @@ public struct Vertex: Hashable, Codable, Sendable {
         }
     }
 
+    /// At orders 8 and 12, ζ + ζ⁻¹ is √2 and √3 respectively.
+    static func radialOffsets(order: Int, integer: Int, radical: Int) -> [Vertex] {
+        (0..<order).map { k in
+            let u = unit(k, order: order)
+            let v = unit(k-1, order: order) + unit(k+1, order: order)
+            return Vertex(integer*u.a + radical*v.a, integer*u.b + radical*v.b,
+                          integer*u.c + radical*v.c, integer*u.d + radical*v.d, order: order)
+        }
+    }
+
     private static func commonOrder(_ x: Vertex, _ y: Vertex) -> Int {
         if x.order == y.order { return x.order }
         // The default .zero may seed a reduction in any lattice.
@@ -104,6 +114,23 @@ public struct Vertex: Hashable, Codable, Sendable {
         let x = p.x - y * alpha / 2
         let i = index(x, step), j = index(y, step)
         return Vertex(89 * i, -144 * j, 233 * j - 144 * i, 144 * (i - j))
+    }
+
+    /// Signed side of an oriented edge, with self measured from its tail.
+    func side(of edge: Edge) -> Int {
+        side(of: edge.direction, directionOrder: edge.directionOrder)
+    }
+
+    func side(of direction: Int, directionOrder: Int) -> Int {
+        if directionOrder == order { return side(of: direction) }
+        precondition(directionOrder == 2*order && (order == 8 || order == 12))
+        let index = modulo(direction, directionOrder)
+        if index.isMultiple(of: 2) { return side(of: index / 2) }
+
+        // The half-step ray between ζᵏ and ζᵏ⁺¹ points along ζᵏ(1+ζ).
+        // Move the conjugate factor onto the displacement, staying in Z[ζ].
+        let sum = Vertex(a+b, b+c + (order == 12 ? a : 0), c+d, d-a, order: order)
+        return sum.side(of: index / 2)
     }
 
     /// Sign of det(ζ^direction, self). Use twice the determinant for orders

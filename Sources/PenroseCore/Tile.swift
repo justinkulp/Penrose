@@ -1,22 +1,25 @@
 import Foundation
 
 public enum Family: String, CaseIterable, Codable, Sendable {
-    case rhombs, kites, octagonal, socolar, squareTriangle
+    case rhombs, kites, octagonal, socolar, squareTriangle, boyleC4, boyleF4
 
     public var order: Int {
         switch self {
         case .rhombs, .kites: return 10
-        case .octagonal: return 8
-        case .socolar, .squareTriangle: return 12
+        case .octagonal, .boyleC4: return 8
+        case .socolar, .squareTriangle, .boyleF4: return 12
         }
     }
 
+    public var isBoyle: Bool { self == .boyleC4 || self == .boyleF4 }
     public var isPenrose: Bool { self == .rhombs || self == .kites }
 }
 
 public enum Kind: String, CaseIterable, Codable, Sendable {
     case thick, thin, kite, dart
     case octSquare, octRhomb, dodecSquare, dodecRhomb, hexagon, triSquare, triangle
+    case c4Square, c4Rhomb, c4Octagon
+    case f4Square, f4TriangleA, f4TriangleB, f4Hexagon, f4Dodecagon, f4DodecagonB
 
     public var family: Family {
         switch self {
@@ -25,10 +28,20 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
         case .octSquare, .octRhomb: return .octagonal
         case .dodecSquare, .dodecRhomb, .hexagon: return .socolar
         case .triSquare, .triangle: return .squareTriangle
+        case .c4Square, .c4Rhomb, .c4Octagon: return .boyleC4
+        case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon, .f4DodecagonB: return .boyleF4
         }
     }
 
-    /// Number of distinct orientations, including decorations.
+    /// These reflected motifs cannot be obtained just by rotating the same piece.
+    public var canMirror: Bool {
+        switch self {
+        case .c4Rhomb, .f4TriangleA, .f4TriangleB, .f4Square, .f4Hexagon: return true
+        default: return false
+        }
+    }
+
+    /// Number of rotations for a given face of the tile.
     public var orientationCount: Int {
         switch self {
         case .thick, .thin, .kite, .dart: return 10
@@ -36,23 +49,29 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
         case .dodecSquare, .triSquare: return 3
         case .octRhomb, .triangle: return 4
         case .dodecRhomb: return 6
+        case .c4Square, .c4Rhomb, .c4Octagon: return 8
+        case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon, .f4DodecagonB: return 12
         }
     }
 
     /// Counterclockwise steps (direction, tag). The double arrows on each
     /// Penrose rhomb meet at vertex 0. Unmarked edges have tag 0.
+    /// Boyle–Steinhardt steps describe the parent face before cutting its corners.
     fileprivate var steps: [(Int, Int)] {
         switch self {
         case .thick: return [(0,-2), (2,-1), (5, 1), (7, 2)]
         case .thin:  return [(0,-2), (4, 1), (5,-1), (9, 2)]
         case .kite:  return [(0, 1), (3,-2), (4, 2), (7,-1)]
         case .dart:  return [(0,-1), (4, 2), (3,-2), (7, 1)]
-        case .octSquare: return [(0,0), (2,0), (4,0), (6,0)]
-        case .octRhomb: return [(0,0), (1,0), (4,0), (5,0)]
-        case .dodecSquare, .triSquare: return [(0,0), (3,0), (6,0), (9,0)]
+        case .octSquare, .c4Square: return [(0,0), (2,0), (4,0), (6,0)]
+        case .octRhomb, .c4Rhomb: return [(0,0), (1,0), (4,0), (5,0)]
+        case .dodecSquare, .triSquare, .f4Square: return [(0,0), (3,0), (6,0), (9,0)]
         case .dodecRhomb: return [(0,0), (1,0), (6,0), (7,0)]
         case .hexagon: return [(0,0), (2,0), (4,0), (6,0), (8,0), (10,0)]
         case .triangle: return [(0,0), (4,0), (8,0)]
+        case .f4TriangleA, .f4TriangleB: return [(6,0), (10,0), (2,0)]
+        case .f4Hexagon: return [(0,0), (1,0), (4,0), (5,0), (8,0), (9,0)]
+        case .c4Octagon, .f4Dodecagon, .f4DodecagonB: return []
         }
     }
 }
@@ -62,10 +81,23 @@ public struct Edge: Hashable, Sendable {
     /// Rhombs use signed arrow multiplicity. Kites and darts use + for T→H,
     /// − for H→T and magnitudes 1 (long) and 2 (short).
     public let tag: Int
+    /// Measured counterclockwise in units of 2π/directionOrder. Vertex
+    /// tile chords require half-steps on the same lattice as the parent.
     public let direction: Int
+    public let directionOrder: Int
+
+    init(a: Vertex, b: Vertex, tag: Int, direction: Int, directionOrder: Int? = nil) {
+        self.a = a
+        self.b = b
+        self.tag = tag
+        self.direction = direction
+        self.directionOrder = directionOrder ?? a.order
+    }
 
     public var reversed: Edge {
-        Edge(a: b, b: a, tag: -tag, direction: modulo(direction + a.order / 2, a.order))
+        Edge(a: b, b: a, tag: -tag,
+             direction: modulo(direction + directionOrder / 2, directionOrder),
+             directionOrder: directionOrder)
     }
 }
 
@@ -73,9 +105,13 @@ public struct Tile: Hashable, Codable, Sendable {
     public let kind: Kind
     public let origin: Vertex
     public let turn: Int
+    public let mirrored: Bool
 
-    public init(_ kind: Kind, at origin: Vertex = .zero, turn: Int = 0) {
+    var poseIndex: Int { turn + (mirrored ? kind.orientationCount : 0) }
+
+    public init(_ kind: Kind, at origin: Vertex = .zero, turn: Int = 0, mirrored: Bool = false) {
         self.kind = kind
+        self.mirrored = kind.canMirror && mirrored
         let order = kind.family.order
         let pose = modulo(turn, order)
         let canonical = pose % kind.orientationCount
@@ -98,10 +134,18 @@ public struct Tile: Hashable, Codable, Sendable {
     }
 
     public func translated(by delta: Vertex) -> Tile {
-        Tile(kind, at: origin + delta, turn: turn)
+        Tile(kind, at: origin + delta, turn: turn, mirrored: mirrored)
     }
 
+    /// Parent faces have unit sides. A vertex tile has no parent face,
+    /// and its origin is the center of the regular polygon.
+    public var parentVertices: [Vertex] { parentEdges.map(\.a) }
+
     public var edges: [Edge] {
+        kind.family.isBoyle ? cutEdges : parentEdges
+    }
+
+    private var parentEdges: [Edge] {
         var current = origin
         return kind.steps.map { offset, tag in
             let direction = modulo(turn + offset, origin.order)
@@ -124,6 +168,16 @@ public struct Tile: Hashable, Codable, Sendable {
         return CGPoint(x: total.x / n, y: total.y / n)
     }
 
+    private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored }
+
+    public func encode(to encoder: Encoder) throws {
+        var output = encoder.container(keyedBy: CodingKeys.self)
+        try output.encode(kind, forKey: .kind)
+        try output.encode(origin, forKey: .origin)
+        try output.encode(turn, forKey: .turn)
+        if mirrored { try output.encode(true, forKey: .mirrored) }
+    }
+
     public init(from decoder: Decoder) throws {
         let input = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try input.decode(Kind.self, forKey: .kind)
@@ -132,6 +186,60 @@ public struct Tile: Hashable, Codable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .origin, in: input,
                 debugDescription: "Tile and origin use different lattices")
         }
-        self.init(kind, at: origin, turn: try input.decode(Int.self, forKey: .turn))
+        self.init(kind, at: origin, turn: try input.decode(Int.self, forKey: .turn),
+                  mirrored: try input.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false)
+    }
+}
+
+extension Family {
+    /// The measured cuts are approximated in Z[ζ] so that a face and
+    /// vertex tile share identical vertices at every orientation.
+    /// 4059 − 2870√2 ≈ 0.207076 and 6376 − 3681√3 ≈ 0.320977.
+    private static let c4Rays = Vertex.radialOffsets(order: 8, integer: 4059, radical: -2870)
+    private static let f4Rays = Vertex.radialOffsets(order: 12, integer: 6376, radical: -3681)
+
+    fileprivate var cutRays: [Vertex] {
+        switch self {
+        case .boyleC4: return Self.c4Rays
+        case .boyleF4: return Self.f4Rays
+        default: return []
+        }
+    }
+
+    public var vertexRadius: CGFloat { cutRays.first?.point.x ?? 0 }
+}
+
+extension Tile {
+    private var cutEdges: [Edge] {
+        let n = origin.order, rays = kind.family.cutRays
+        let sides = parentEdges
+        func edge(_ a: Vertex, _ b: Vertex, _ index: Int) -> Edge {
+            Edge(a: a, b: b, tag: 0, direction: modulo(index, 2*n), directionOrder: 2*n)
+        }
+
+        if sides.isEmpty {
+            // A regular vertex polygon, starting at the rotated +x ray.
+            return (0..<n).map { i in
+                let k = (i + turn) % n
+                return edge(origin + rays[k], origin + rays[(k + 1) % n], 2*k + 1 + n/2)
+            }
+        }
+
+        var result = [Edge]()
+        // The sum of interior angles is (sides.count − 2)π.
+        result.reserveCapacity(sides.count + (sides.count - 2) * (n/2))
+        for (i, side) in sides.enumerated() {
+            var k = side.reversed.direction
+            result.append(edge(side.a + rays[side.direction], side.b + rays[k], 2*side.direction))
+            // Walk clockwise around the omitted vertex tile. Each cut
+            // chord reverses one edge of its counterclockwise boundary.
+            let next = sides[(i + 1) % sides.count].direction
+            while k != next {
+                let j = (k + n - 1) % n
+                result.append(edge(side.b + rays[k], side.b + rays[j], 2*k - 1 - n/2))
+                k = j
+            }
+        }
+        return result
     }
 }

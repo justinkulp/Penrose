@@ -1,6 +1,6 @@
 # Penrose
 
-Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. The **Tiles** menu switches between five boards. Each keeps its own patch.
+Build a tiling one tile at a time on your Mac. Try Penrose rhombs or kites and darts, then explore the 8-fold Ammann–Beenker and 12-fold Socolar and Stampfli tilings. Penrose 0.8 adds experimental Boyle-Steinhardt C4 and F4 boards. The **Tiles** menu switches between seven boards. Each keeps its own patch.
 
 [Download for Mac](https://justinkulp.github.io/Penrose/) · [Install](#install) · [First moves](#first-moves) · [Patch tools](#patch-tools) · [Ammann lines](#ammann-lines) · [Build from source](#local-development)
 
@@ -24,7 +24,7 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 
 | Action | Control |
 | --- | --- |
-| Pick a tile | 1, 2 or 3, or click its picture |
+| Pick a tile | Click its picture or press its number (1–6) |
 | Place, erase or pan | P, E or H |
 | Move a tile | Drag it. An invalid drop returns it to its starting position. |
 | Turn by 36°, 45° or 30° | R or ⇧R. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
@@ -33,17 +33,21 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | Inspect or copy exact coordinates | Right-click → Inspect, or select and press I |
 | Cancel a move or clear selection | Esc |
 | Toggle markings or lines | M or A |
-| Pan | Space-drag or two-finger scroll away from placement choices |
+| Pan | Drag either scrollbar, hold Space and drag or scroll, or use two fingers away from placement choices. Space-scroll pans even over a choice. |
 | Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press F to fit. |
 | Undo and redo | ⌘Z and ⇧⌘Z |
 | Save a JSON copy or open one | ⌘S and ⌘O |
 | Help | ⌘/ |
 
+On launch, **See Updates** opens the notes for this build. From there you can view the GitHub releases in a local build or check for updates in a Sparkle build. Dismiss the welcome with × or start editing.
+
 Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Single-click a file to open it. Press ⌘B again to hide the browser. When you return, open folders stay expanded and the last saved or opened file is highlighted. You can also use **File → Open Recent** or drop a file or folder onto the window.
 
 Open **Penrose → Settings** (⌘,) to toggle scroll cycling, customize tile colors and outlines, hide the dot grid, or use monochrome Ammann lines. These preferences stay on this Mac.
 
-The workspace and marking settings restore on this Mac. Opening a file replaces the entire workspace and can be undone. Older two-board files still open. The three additional boards start with a sample patch on first use. Choosing an example replaces only the current board. Save a JSON copy to keep a particular version.
+**Cheer mode** in **Settings → General** offers Automatic, On and Off. Automatic uses local time from December 23 through January 2 inclusive. The running app wears a festive Dock icon and the tabletop becomes gingerbread. Thick Penrose rhombs get trees and thin ones get holly. The seasonal artwork stays out of saved files and vector exports.
+
+Opening a file replaces the entire workspace and can be undone. Choosing an example replaces only the current board. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
 
 Use **File → Export PDF** (⇧⌘E), **Export SVG** or the export icon to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
@@ -61,7 +65,12 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 **Inspect holes** lists simple closed gaps, draws the chosen boundary and lets you copy its counterclockwise word. Use **Find fill** to preview a strict local filling and **Place fill** to accept it. The search reports unresolved cases separately, including islands, holes larger than 64 tiles or 130 edges, and searches that exceed the work limit.
 
-**Build decapod** constructs a ring of 70 rhombs around a regular decagonal hole. Choose a preset, paste ten signs, or flip individual arrows. Only the ten rotations of the cartwheel word have a strict interior filling. The ring itself need not extend to an infinite tiling.
+**Build decapod** grows ten outward Conway worms around a regular decagonal hole. Choose a preset, paste ten signs, or flip individual arrows. Enter **Length L** and click **Use patch**. Undo restores the previous rhomb board in one step.
+
+- L counts complete three-rhomb hexagons per ray, including the two in the original collar. Long and short cells follow Fibonacci order (long → long short, short → long).
+- Choose 2–10,000. L = 2 gives the original 70 rhombs. The default L = 8 gives 250. The preview shows at most 20 cells per ray, while the count and the finished patch use the full length.
+- The exterior has 30L + 10 editable rhombs. **Include filling** adds 10 for a rotation of the cartwheel word. All other words leave the hole open. The patch need not extend to an infinite tiling.
+- Zoom in to see individual tiles and decorations on very long worms. Press F to fit the entire board.
 
 ## Geometry
 
@@ -79,11 +88,26 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 | Socolar | Square, 30° rhomb, regular hexagon | 30° | 2 + √3 |
 | Square–triangle | Square, equilateral triangle | 30° | 2 + √3 |
 
-**Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings.
+On these three boards, **Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings.
+
+### Boyle-Steinhardt C4 and F4
+
+| Board | Pieces | Rotation |
+| --- | --- | --- |
+| C4 | Cut square, cut 45° rhomb, octagon | 45° |
+| F4 | Cut square, two triangle decorations, hexagon, two dodecagon decorations | 30° |
+
+- Click **Flip** to mirror an asymmetric decoration. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
+- **M** shows the edge markings. Match the number and direction of arrows, and on F4 the edge colors too. Check every shared segment, including those with color alone.
+- Toggle red and blue Ammann lines independently in **Markings**. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors under **Settings → Appearance**.
+- **Strict** checks both patterns across contacts and at occupied corners even when hidden. **Defect** allows broken lines. The checks are local and cannot guarantee an infinite continuation.
+- These experimental pieces and markings were reconstructed from reference diagrams. The cut radii are approximated in the lattice, with exact incidence on that lattice. Line offsets have a tolerance of 0.011 parent edges. See [Boyle and Steinhardt, §VI](https://arxiv.org/html/1608.08215v4#S6) for the two superimposed grids. The regression suite compares the edge symbols independently against the line checks on two-piece attachments.
 
 ### Ammann lines
 
-Press **A** to show or hide the overlay. On Ammann–Beenker and Socolar, click the line name in **Markings** to choose the pattern. Each board remembers its choice in the saved file. Both vector formats use the visible pattern.
+Press **A** to show or hide the overlay. In Penrose tilings the five colors distinguish the five directions of one Ammann pattern. Each rhomb carries all five directions. A single kite or dart carries three. With the default palette, the lines run at 0° (teal), 36° (magenta), 72° (purple), 108° (blue) and 144° (rust) counterclockwise from horizontal.
+
+On Ammann–Beenker and Socolar, click the line name in **Markings** to choose the pattern. Each board remembers its choice in the saved file. Both vector formats use the visible pattern.
 
 | Ammann–Beenker | Socolar |
 | --- | --- |
@@ -100,7 +124,7 @@ The alternative octagonal [square diagonals](https://doi.org/10.1088/1674-1056/a
 
 The sample patches and inflation for Ammann–Beenker and Socolar use [projection windows](https://arxiv.org/abs/2207.05552). Inflation needs a common window translation for the starting vertices. The app reports when it cannot find one. Window tests use floating-point arithmetic, while tile geometry remains exact. Square–triangle uses the [Stampfli wheel construction](https://softqc.wordpress.com/quasicrystals/) with a consistent wheel orientation.
 
-Forced moves, holes, undo, saved workspaces and figure export work across all five boards. Conversion is between P2 and P3. The decapod builder creates P3 patches.
+Forced moves, undo, saved workspaces and figure export work across all seven boards. Hole solving and inflation are available on the original five boards. Conversion is between P2 and P3. The decapod builder creates P3 patches.
 
 ## Local development
 

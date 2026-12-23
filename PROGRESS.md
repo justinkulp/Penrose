@@ -2,10 +2,12 @@
 
 Develop locally. The GitHub repository is public. Push milestones and publish signed updates only with consent. The running copy may contain the user's current work. Do not quit it automatically. Use the isolated UI check in AGENTS.md.
 
-- Local source 0.7.0 (build 10) includes all five boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, P2/P3 conversion, forced moves, hole search, P3 decapods and PDF/SVG export.
+- Penrose 0.8.0 (build 11) includes seven boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, P2/P3 conversion, forced moves, hole search, P3 decapods and PDF/SVG export.
 - A toggles lines. The Ammann–Beenker and Socolar boards now default to the refined Boyle–Steinhardt A1 decoration. Their Markings menus retain the earlier overlays. The Stampfli square–triangle board retains edge colors.
 - A1 phases are fitted per connected component. The overlay can change with context and has no effect on the local vertex-star checks.
-- Backward-compatible JSON. Leave the running version open for the user to save and reopen.
+- The experimental C4 and F4 boards have independent red and blue patterns and local edge checks. Opening either board upgrades the workspace to format 3. Keep a copy for older versions. See [saved boards](Docs/BoardCompatibility.md).
+- The decapod builder grows ten outward worms of length 2–10,000. The canvas caches placed tiles at native resolution. Drag the scrollbars or hold Space while scrolling to pan.
+- The welcome card opens release notes. Cheer mode defaults to December 23 through January 2. Leave the running version open for the user to save and reopen.
 
 ## Roadmap before 1.0
 
@@ -18,6 +20,6 @@ Develop locally. The GitHub repository is public. Push milestones and publish si
 - [ ] Check first launch from a browser download on clean Apple silicon and Intel Macs.
 - [ ] Test a live upgrade between two signed releases. Confirm boards and preferences survive installation and relaunch.
 
-Share the [GitHub release](https://github.com/justinkulp/Penrose/releases/latest). Local builds and ZIPs in `dist/` require manual updates. Existing users need to install the first update-enabled release manually.
+Share the [GitHub release](https://github.com/justinkulp/Penrose/releases/latest). Local builds and `-manual.zip` packages require manual updates. GitHub releases from 0.7.0 onward can update through Sparkle.
 
 To resume, inspect `git status` and the recent history, preserve work in progress, then run the checks in [AGENTS.md](AGENTS.md). Rebuild Penrose.app at each playable milestone. Keep settings separate from saved patches.

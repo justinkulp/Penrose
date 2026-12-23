@@ -25,9 +25,54 @@ struct Workspace: Codable {
     var octagonal: [Tile]?
     var socolar: [Tile]?
     var squareTriangle: [Tile]?
+    var boyleC4: [Tile]?
+    var boyleF4: [Tile]?
     var strict = true
     var marks = true
-    var bars = false
+
+    // Keep the original five boards' shared setting and JSON key.
+    private var standardBars = false
+    private enum CodingKeys: String, CodingKey {
+        case version, family, rhombs, kites, octagonal, socolar, squareTriangle
+        case boyleC4, boyleF4, strict, marks, standardBars = "bars"
+        case octagonalA1, socolarA1, c4Lines, f4Lines
+    }
+
+    private struct Lines: Codable {
+        var red = true
+        var blue = true
+    }
+    private var c4Lines: Lines?
+    private var f4Lines: Lines?
+    private var lines: Lines {
+        get {
+            switch family {
+            case .boyleC4: return c4Lines ?? Lines()
+            case .boyleF4: return f4Lines ?? Lines()
+            default: return Lines()
+            }
+        }
+        set {
+            if family == .boyleC4 { c4Lines = newValue }
+            if family == .boyleF4 { f4Lines = newValue }
+        }
+    }
+    var redBars: Bool {
+        get { lines.red }
+        set { lines.red = newValue }
+    }
+    var blueBars: Bool {
+        get { lines.blue }
+        set { lines.blue = newValue }
+    }
+    var bars: Bool {
+        get { family.isBoyle ? redBars || blueBars : standardBars }
+        set {
+            if family.isBoyle { lines = Lines(red: newValue, blue: newValue) }
+            else { standardBars = newValue }
+        }
+    }
+
     // Per-board choice. Absent in older documents, which use A1 by default.
     private var octagonalA1: Bool?
     private var socolarA1: Bool?
@@ -47,7 +92,9 @@ struct Workspace: Codable {
 
     mutating func copyDisplay(from other: Workspace) {
         marks = other.marks
-        bars = other.bars
+        standardBars = other.standardBars
+        c4Lines = other.c4Lines
+        f4Lines = other.f4Lines
         strict = other.strict
         octagonalA1 = other.octagonalA1
         socolarA1 = other.socolarA1
@@ -60,26 +107,31 @@ struct Workspace: Codable {
         case .octagonal: return octagonal
         case .socolar: return socolar
         case .squareTriangle: return squareTriangle
+        case .boyleC4: return boyleC4
+        case .boyleF4: return boyleF4
         }
     }
 
     var tiles: [Tile] {
         get { board(family) ?? [] }
         set {
-            if !family.isPenrose { version = 2 }
+            if family.isBoyle { version = 3 }
+            else if !family.isPenrose { version = max(2, version) }
             switch family {
             case .rhombs: rhombs = newValue
             case .kites: kites = newValue
             case .octagonal: octagonal = newValue
             case .socolar: socolar = newValue
             case .squareTriangle: squareTriangle = newValue
+            case .boyleC4: boyleC4 = newValue
+            case .boyleF4: boyleF4 = newValue
             }
         }
     }
 
     static func read(_ data: Data) throws -> Workspace {
         let doc = try JSONDecoder().decode(Workspace.self, from: data)
-        guard (1...2).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
+        guard (1...3).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
         for family in Family.allCases {
             guard let list = doc.board(family) else { continue }
             var nearby = [SIMD2<Int>: [Tile]]()
@@ -102,12 +154,16 @@ struct Workspace: Codable {
     @Published private(set) var document: Workspace
     @Published private(set) var brush: Kind
     @Published private(set) var turn: Int
+    @Published private(set) var brushMirrored = false
+    var canFlip: Bool { (selected?.kind ?? brush).canMirror }
+    var isFlipped: Bool { selected?.mirrored ?? brushMirrored }
     @Published var tool: Tool = .place
     @Published var selection: Int?
     @Published var hint = ""
     @Published var hintIsError = false
     @Published var zoom = 100
     @Published var helpVisible = false
+    @Published var showsWelcome = true
     @Published private(set) var analysis: BoundaryAnalysis?
 
     func showAnalysis(_ enabled: Bool) {
@@ -137,7 +193,8 @@ struct Workspace: Codable {
     }
     private var undoStack: [Change] = []
     private var redoStack: [Change] = []
-    private let restoreKey = "Penrose.table.v1"
+    // 0.7 cannot decode these new boards. Leave its last session intact.
+    private let restoreKey = "Penrose.table.v3"
     private let savesSession: Bool
     @Published var showingBoards = false
     @Published private(set) var recent: [URL] = []
@@ -164,7 +221,8 @@ struct Workspace: Codable {
     init(restore: Bool = true) {
         preferences = Preferences(restore: restore)
         savesSession = restore
-        let saved = restore ? UserDefaults.standard.data(forKey: restoreKey) : nil
+        let defaults = UserDefaults.standard
+        let saved = restore ? (defaults.data(forKey: restoreKey) ?? defaults.data(forKey: "Penrose.table.v1")) : nil
         let state = (try? saved.map(Workspace.read)) ?? Workspace()
         document = state
         patch = Patch(state.tiles)
@@ -188,6 +246,7 @@ struct Workspace: Codable {
     }
 
     private func apply(_ state: Workspace, fit: Bool) {
+        if showsWelcome { showsWelcome = false }
         let changedFamily = state.family != family
         selection = nil
         savedGrid = nil
@@ -199,10 +258,10 @@ struct Workspace: Codable {
         if changedFamily {
             brush = family.kinds[0]
             turn = brush.initialTurn
+            brushMirrored = false
         }
         persist()
-        canvas?.resetInput()
-        if changedFamily || fit { canvas?.fit() }
+        canvas?.boardChanged(fit: changedFamily || fit)
     }
 
     private func commit(_ state: Workspace, fit: Bool = false, file: Bool = false) {
@@ -267,6 +326,7 @@ struct Workspace: Codable {
         guard family == kind.family else { return }
         brush = kind
         turn = kind.initialTurn
+        brushMirrored = false
         tool = .place
         selection = nil
         canvas?.refreshBrush()
@@ -275,7 +335,7 @@ struct Workspace: Codable {
     func set(_ flag: WritableKeyPath<Workspace, Bool>, _ value: Bool) {
         document[keyPath: flag] = value
         persist()
-        canvas?.refreshBrush()
+        canvas?.refreshBrush(preserve: true)
     }
 
     func rotate(_ step: Int) {
@@ -284,6 +344,34 @@ struct Workspace: Codable {
         turn = (turn + step + period) % period
         tool = .place
         canvas?.refreshBrush()
+    }
+
+    func flip() {
+        guard canFlip else { return }
+        if transformSelection("flip", { Tile($0.kind, at: $0.origin, turn: $0.turn, mirrored: !$0.mirrored) }) { return }
+        brushMirrored.toggle()
+        tool = .place
+        canvas?.refreshBrush()
+    }
+
+    /// Flipping a marking is subject to the same contact checks and undo
+    /// history as rotating the selected tile.
+    func transformSelection(_ action: String, _ transform: (Tile) -> Tile) -> Bool {
+        guard let i = selection, let tile = selected else { return false }
+        var rest = tiles
+        rest.remove(at: i)
+        let changed = transform(tile)
+        let verdict = Patch(rest).check(changed)
+        guard verdict == .legal || (verdict == .mismatch && !document.strict) else {
+            hint = verdict == .mismatch ? "Cannot \(action)  ·  The markings would conflict" :
+                "No room to \(action)  ·  Drag the tile clear first"
+            hintIsError = true
+            return true
+        }
+        rest.insert(changed, at: i)
+        edit(rest)
+        selection = i
+        return true
     }
 
     func remove(_ index: Int?) {
@@ -365,7 +453,8 @@ struct Workspace: Codable {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data = try FigureExporter.data(tiles, format: format, marks: document.marks,
-                                               bars: document.bars, style: preferences.style, refined: document.refined)
+                                               bars: document.bars, style: preferences.style, refined: document.refined,
+                                               redBars: document.redBars, blueBars: document.blueBars)
             try data.write(to: url, options: .atomic)
         } catch { NSAlert(error: error).runModal() }
     }

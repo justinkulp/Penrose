@@ -4,6 +4,7 @@ extension GeometryTests {
     func decapodChecks() {
         for invalid in ["", "+-+-", "+++++++++?", "-----------"] {
             expect(Decapod.exterior(invalid).isEmpty)
+            expect(Decapod.exterior(invalid, wormLength: 7).isEmpty)
             expect(Decapod.filling(invalid) == nil)
         }
 
@@ -76,5 +77,77 @@ extension GeometryTests {
             }
         }
         expect(filled == 10)
+
+        let batman = "++-++--+--"
+        expect(Decapod.wormLengths == 2...10_000)
+        for length in [Int.min, 0, 1, 10_001, Int.max] {
+            expect(Decapod.exterior(batman, wormLength: length).isEmpty)
+        }
+        expect(Decapod.exterior(batman, wormLength: 2) == Decapod.exterior(batman))
+        expect(Decapod.exterior(batman, wormLength: 10_000).count == 300_010)
+        checkWorms("++++++++++", length: 3)
+        checkWorms("----------", length: 13)
+        checkWorms(batman, length: 89)
+    }
+
+    private func checkWorms(_ word: String, length: Int) {
+        let collar = Decapod.exterior(word)
+        let tiles = Decapod.exterior(word, wormLength: length)
+        expect(tiles.starts(with: collar) && tiles.count == 70 + 30 * (length - 2))
+        let patch = Patch(tiles)
+        expect(patch.mismatchedEdges.isEmpty && patch.boundary.count == 40 * (length - 1))
+        let holes = HoleSolver.holes(in: tiles)
+        expect(holes.count == 1 && holes.first?.edges == HoleSolver.holes(in: collar).first?.edges)
+        if length == 3 {
+            for (i, tile) in tiles.enumerated() where i >= collar.count {
+                expect(Patch(Array(tiles.prefix(i))).check(tile) == .legal)
+            }
+        }
+        if let inside = Decapod.filling(word) {
+            expect(Patch(tiles + inside).mismatchedEdges.isEmpty)
+            expect(HoleSolver.holes(in: tiles + inside).isEmpty)
+        }
+
+        // Index directed edges so every hexagon can be recovered from its
+        // six exterior sides in constant time, independent of tile order.
+        struct Side: Hashable { let a, b: Vertex }
+        var owner = [Side: (tile: Tile, tag: Int)]()
+        for tile in tiles {
+            for e in tile.edges {
+                let side = Side(a: e.a, b: e.b)
+                expect(owner.updateValue((tile, e.tag), forKey: side) == nil)
+            }
+        }
+
+        var added = Set<Tile>()
+        var start = Vertex.unit(6) + Vertex.unit(8)
+        for (j, sign) in word.enumerated() {
+            let arrow = sign == "+" ? 1 : -1
+            var a = start, b = start + Vertex.unit(j)
+            start = b
+            // Merge crossing times p/sin(72°) and q/sin(36°).
+            // p < φq iff p² < pq + q². The first two cells are in the collar.
+            var p = 1, q = 1
+            for step in 1...length {
+                let long = p*p < p*q + q*q
+                if long { p += 1 } else { q += 1 }
+                let m = long ? 2 : 1
+                let left = Vertex.unit(j + 5 + m), right = Vertex.unit(j - m)
+                let nextA = a + left + right, nextB = b + left + right
+                let loop = [b, a, a + left, nextA, nextB, b + right, b]
+                let sides = zip(loop, loop.dropFirst()).compactMap { x, y in owner[Side(a: x, b: y)] }
+                expect(sides.count == 6, test: "Worm \(j), hexagon \(step)")
+                expect(sides[0].tag == -arrow && sides[3].tag == arrow)
+                let cell = Set(sides.map { $0.tile })
+                expect(cell.count == 3 && cell.filter { $0.kind == .thick }.count == (long ? 2 : 1))
+                // Six unpaired sides leave three internal joins. Each cell
+                // shares its incoming edge with the preceding one on the ray.
+                expect(Patch(Array(cell)).boundary.count == 6)
+                if step > 2 { added.formUnion(cell) }
+                a = nextA
+                b = nextB
+            }
+        }
+        expect(added == Set(tiles.dropFirst(70)))
     }
 }

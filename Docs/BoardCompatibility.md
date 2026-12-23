@@ -1,0 +1,32 @@
+# Saved boards across releases
+
+## Penrose 0.8
+
+Penrose reads workspace formats 1 through 3. Opening C4 or F4 for the first time creates a version 3 workspace, even if the active board later changes back to P3. Penrose 0.7 reads versions 1 and 2. Penrose 0.8 imports the old autosave and writes to its own slot. Saving a file under a new name keeps the original available to 0.7.
+
+## Proposal for review
+
+Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.
+
+### Opening an older file
+
+- If only the storage format changed, read it normally. Leave the original file untouched.
+- If the mathematics changed, open with the saved rules where available. Show a small **Original rules** badge with **Compare**.
+- In Compare, keep coordinates fixed and highlight moved lines, changed contacts, and new or resolved defects. Distinguish pre-existing defects. Never silently rotate, flip or move tiles.
+- Offer **Keep Original Rules** and **Upgrade a Copy…**. The upgrade writes a new file and verifies that it reopens before changing the active workspace.
+- If an older rule set is unavailable, show a read-only preview saved with the board. Offer **Recover Geometry as a Copy…** only when the geometry can be decoded. Older files without a preview may require their original app version.
+- A future or unknown version should show the required version and a link to updates. Preserve unreadable data and allow other supported boards to be recovered separately.
+
+### Example
+
+> **The F4 markings have changed.** Your original board is intact. Compare both versions to see which lines moved and whether any contacts changed.
+
+A display-only change should report no new defects. A change in placement rules should show precisely which contacts changed. Neither should silently alter a research result.
+
+### Sharing with an older Mac
+
+Offer **Save Compatible Copy…** with a target app version. List any boards or settings that would be omitted. For example, a copy for 0.7 can contain the original five boards, with a warning that C4 and F4 will be left out. Offer PDF or SVG for someone who only needs to view the figure.
+
+### Regression checks
+
+Keep small fixtures from each released format, including a deliberate defect and both mirrored and unmirrored decorations. Test round trips, comparison results, recovery from unavailable rules, unknown versions and preservation of the original file and autosave.

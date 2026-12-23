@@ -10,6 +10,8 @@ extension Family {
         case .octagonal: return "8 · Ammann–Beenker"
         case .socolar: return "12 · Socolar"
         case .squareTriangle: return "12 · Square–triangle"
+        case .boyleC4: return "Boyle-Steinhardt C4"
+        case .boyleF4: return "Boyle-Steinhardt F4"
         }
     }
     var degrees: Int { 360 / order }
@@ -21,8 +23,14 @@ extension Family {
 extension Kind {
     var title: String {
         switch self {
-        case .octSquare, .dodecSquare, .triSquare: return "Square"
-        case .octRhomb, .dodecRhomb: return "Rhomb"
+        case .octSquare, .dodecSquare, .triSquare, .c4Square, .f4Square: return "Square"
+        case .octRhomb, .dodecRhomb, .c4Rhomb: return "Rhomb"
+        case .c4Octagon: return "Octagon"
+        case .f4Dodecagon: return "Vertex A"
+        case .f4DodecagonB: return "Vertex B"
+        case .f4TriangleA: return "Triangle A"
+        case .f4TriangleB: return "Triangle B"
+        case .f4Hexagon: return "Hexagon"
         default: return rawValue.capitalized
         }
     }
@@ -35,13 +43,14 @@ enum Example: String, CaseIterable {
     case patch = "Sample patch", wheel = "Wheel"
 
     static func choices(_ family: Family) -> [Example] {
+        if family.isBoyle { return [.patch] }
         if !family.isPenrose { return [.patch, .wheel] }
         return family == .rhombs ? [.rosette, .star, .decagon] : [.sun, .star]
     }
 
     func tiles(_ family: Family) -> [Tile] {
         if !family.isPenrose {
-            guard self == .wheel else { return OtherTilings.example(family) }
+            guard self == .wheel, !family.isBoyle else { return OtherTilings.example(family) }
             switch family {
             case .octagonal: return (0..<8).map { Tile(.octRhomb, turn: $0) }
             case .socolar:

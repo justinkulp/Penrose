@@ -14,6 +14,12 @@ struct CanvasHost: NSViewRepresentable {
     private var focus: CGPoint = .zero
     private var angle: CGFloat { studio.family.angle }
     private var automaticFit = true
+    private var tileBounds: CGRect?
+    private var rhombIndex: RhombIndex?
+    private lazy var scrollbars = CanvasScrollbars(in: self) { [weak self] delta in
+        self?.pan(delta)
+        self?.status()
+    }
     private var track: NSTrackingArea?
     private var space = false
     private var holdingOption = false
@@ -38,6 +44,7 @@ struct CanvasHost: NSViewRepresentable {
 
     init(_ studio: Studio) {
         self.studio = studio
+        rhombIndex = RhombIndex(studio.tiles)
         super.init(frame: .zero)
         studio.canvas = self
         setAccessibilityElement(true)
@@ -75,15 +82,44 @@ struct CanvasHost: NSViewRepresentable {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if automaticFit && newSize.width > 0 && newSize.height > 0 { fit() }
+        guard newSize.width > 0 && newSize.height > 0 else { return }
+        if automaticFit { fit() } else { updateScrollbars() }
+    }
+
+    // All edits, document changes and undo/redo pass through Studio.apply.
+    func boardChanged(fit refit: Bool) {
+        tileBounds = nil
+        rhombIndex = RhombIndex(studio.tiles)
+        lastFrame = nil
+        boardImage = nil
+        resetInput()
+        if refit { fit() } else { updateScrollbars() }
+    }
+
+    private var rotatedBounds: CGRect {
+        if let tileBounds { return tileBounds }
+        var box = CGRect.null
+        let rotation = turn
+        for tile in studio.tiles {
+            for v in tile.vertices {
+                box = box.union(CGRect(origin: v.point.applying(rotation), size: .zero))
+            }
+        }
+        tileBounds = box
+        return box
+    }
+
+    private func updateScrollbars() {
+        let box = rotatedBounds
+        let content = box.isNull ? CGRect.null : CGRect(
+            origin: midpoint + (box.origin - focus) * scale,
+            size: CGSize(width: box.width * scale, height: box.height * scale))
+        scrollbars.update(bounds: bounds, content: content)
     }
 
     func fit() {
         automaticFit = true
-        var box = CGRect.null
-        for tile in studio.tiles { for v in tile.vertices {
-            box = box.union(CGRect(origin: v.point.applying(turn), size: .zero))
-        } }
+        let box = rotatedBounds
         if box.isNull {
             focus = .zero
             scale = 100
@@ -97,24 +133,29 @@ struct CanvasHost: NSViewRepresentable {
     func zoom(by factor: CGFloat, around anchor: CGPoint? = nil) {
         automaticFit = false
         let cursor = (anchor ?? midpoint) - midpoint
-        let newScale = max(6, min(scale * factor, 460))
+        let newScale = max(0.001, min(scale * factor, 460))
         focus = focus + cursor * (1 / scale - 1 / newScale)
         scale = newScale
         updateScale()
     }
 
     private func updateScale() {
+        updateScrollbars()
         preview = nil
+        hoverIndex = nil
         needsDisplay = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.studio.zoom = Int(self.scale.rounded())
+            let zoom = self.scale < 1 ? 0 : Int(self.scale.rounded())
+            if self.studio.zoom != zoom { self.studio.zoom = zoom }
         }
     }
 
     private func pan(_ delta: CGPoint) {
         automaticFit = false
         focus = focus - delta * (1 / scale)
+        updateScrollbars()
+        hoverIndex = nil
         preview = nil
         needsDisplay = true
     }
@@ -145,14 +186,19 @@ struct CanvasHost: NSViewRepresentable {
         window?.makeFirstResponder(self)
     }
 
-    func refreshBrush() {
-        if let pointer { hover(pointer) }
+    func refreshBrush(preserve: Bool = false) {
+        if let pointer { hover(pointer, preserve: preserve) }
         needsDisplay = true
         window?.makeFirstResponder(self)
     }
 
     private func index(at p: CGPoint) -> Int? {
-        studio.tiles.lastIndex { tile in length(tile.origin.point - p) < 2.1 && tile.path.contains(p) }
+        let tiles = studio.tiles
+        func hit(_ i: Int) -> Bool {
+            length(tiles[i].origin.point - p) < 2.1 && tiles[i].path.contains(p)
+        }
+        if let rhombIndex { return rhombIndex.indices(near: p).last(where: hit) }
+        return tiles.indices.last(where: hit)
     }
 
     private func hover(_ at: CGPoint, preserve: Bool = false) {
@@ -162,10 +208,21 @@ struct CanvasHost: NSViewRepresentable {
         hoverIndex = nil
         let p = world(at)
         defer { needsDisplay = true }
+        if scrollbars.contains(at) {
+            pointer = nil
+            status()
+            return
+        }
         if panning || space || studio.tool == .pan {
             status("Drag to pan  ·  Pinch or scroll to zoom")
             return
         }
+        let center = p + (moving?.offset ?? .zero)
+        let nearby = rhombIndex.map { index in
+            let tiles = studio.tiles
+            return index.indices(near: center).compactMap { i in i == moving?.index ? nil : tiles[i] }
+        }
+        let local = nearby.map(Patch.init) ?? table
         if moving == nil {
             let hit = index(at: p)
             if studio.tool == .erase {
@@ -173,19 +230,23 @@ struct CanvasHost: NSViewRepresentable {
                 status("Click a tile to remove it")
                 return
             }
-            if let hit, !table.boundary.contains(where: { $0.distance(to: p) * scale < 3 }) {
+            // At tiny scales the three-point hit radius can span many tiles.
+            let edges = scale < 3 ? table.boundary : local.boundary
+            if let hit, !edges.contains(where: { $0.distance(to: p) * scale < 3 }) {
                 hoverIndex = hit
                 status("Drag to move  ·  Click to select  ·  Right-click to inspect")
                 return
             }
         }
-        let kind = moving.map { studio.tiles[$0.index].kind } ?? studio.brush
-        let center = p + (moving?.offset ?? .zero)
+        let liftedTile = moving.map { studio.tiles[$0.index] }
         // A dart's center is very near its notch. Dropping onto a tile
         // should reject the move, not jump to a different adjacent slot.
-        let overTile = moving?.rest.contains { length($0.origin.point - center) < 2.1 && $0.path.contains(center) } ?? false
-        var proposal = Preview(point: center, scale: scale, patch: table,
-                               kind: kind, turn: moving?.turn ?? studio.turn,
+        let overTile = moving.map { move in
+            (nearby ?? move.rest).contains { length($0.origin.point - center) < 2.1 && $0.path.contains(center) }
+        } ?? false
+        var proposal = Preview(point: center, scale: scale, patch: local,
+                               kind: liftedTile?.kind ?? studio.brush, turn: moving?.turn ?? studio.turn,
+                               mirrored: liftedTile?.mirrored ?? studio.brushMirrored,
                                strict: studio.document.strict, dragging: moving != nil,
                                free: holdingOption || overTile)
         if preserve, proposal.edge == previous?.edge, let tile = previous?.tile,
@@ -193,7 +254,7 @@ struct CanvasHost: NSViewRepresentable {
             proposal.index = i
         }
         preview = proposal
-        describe()
+        describe(local)
     }
 
     // A new contact can resolve an ambiguous phase. Preview the same
@@ -219,14 +280,14 @@ struct CanvasHost: NSViewRepresentable {
         return liftedLines
     }
 
-    private func describe() {
+    private func describe(_ local: Patch? = nil) {
         guard let proposal = preview, let tile = proposal.tile else {
             verdict = .blocked
             status("No tile fits this edge", error: true)
             return
         }
         let cycleKeys = studio.preferences.scrollToCycle ? "Scroll or Tab" : "Tab"
-        verdict = table.check(tile)
+        verdict = (local ?? table).check(tile)
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
@@ -241,12 +302,12 @@ struct CanvasHost: NSViewRepresentable {
             }
             let n = proposal.choices.count
             if n == 1 {
-                status("\(tile.kind.title)  ·  Only local fit")
-            } else if studio.document.strict {
+                status("\(tile.poseTitle)  ·  Only local fit")
+            } else if studio.document.strict && n <= 4 {
                 let names = choiceLabels(proposal).joined(separator: " or ")
                 status("\(names)  ·  \(cycleKeys) to switch")
             } else {
-                status("\(tile.kind.title)  ·  \(proposal.index + 1) of \(n)  ·  \(cycleKeys) to cycle")
+                status("\(tile.poseTitle)  ·  \(proposal.index + 1) of \(n)  ·  \(cycleKeys) to cycle")
             }
         } else if studio.selected != nil && moving == nil {
             status("R rotates selected tile  ·  Esc clears selection")
@@ -271,20 +332,7 @@ struct CanvasHost: NSViewRepresentable {
             refreshBrush()
             return true
         }
-        if let i = studio.selection, let tile = studio.selected {
-            var rest = studio.tiles
-            rest.remove(at: i)
-            let rotated = tile.spun(step)
-            let v = Patch(rest).check(rotated)
-            guard v == .legal || (v == .mismatch && !studio.document.strict) else {
-                status("No room to rotate  ·  Drag the tile clear first", error: true)
-                return true
-            }
-            rest.insert(rotated, at: i)
-            studio.edit(rest)
-            studio.selection = i
-            return true
-        }
+        if studio.transformSelection("rotate", { $0.spun(step) }) { return true }
         if preview?.edge != nil {
             cycle(step)
             return true
@@ -349,7 +397,7 @@ struct CanvasHost: NSViewRepresentable {
             needsDisplay = true
         }
         if panning { return }
-        guard bounds.contains(p) else {
+        guard bounds.contains(p), !scrollbars.contains(p) else {
             preview = nil
             status()
             return
@@ -365,6 +413,8 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         if moving != nil || length(p - start) > 1 { hover(p, preserve: true) }
+        // Recheck against the entire patch before committing a local preview.
+        if rhombIndex != nil, let tile = preview?.tile { verdict = table.check(tile) }
         guard let tile = preview?.tile, allowed else {
             if moving != nil { preview = nil; status("Move cancelled  ·  Tile returned", error: true) }
             return
@@ -377,7 +427,7 @@ struct CanvasHost: NSViewRepresentable {
             // Translate the camera with it so the drop stays under the cursor.
             focus = focus - tile.origin.point.applying(turn)
             automaticFit = false
-            tiles.append(Tile(tile.kind, turn: tile.turn))
+            tiles.append(Tile(tile.kind, turn: tile.turn, mirrored: tile.mirrored))
         } else {
             tiles.append(tile)
         }
@@ -395,7 +445,7 @@ struct CanvasHost: NSViewRepresentable {
     // Bind a two-finger gesture to its initial action. In particular, lifting
     // the fingers after cycling must never pan the board or change the choice.
     private enum ScrollTarget {
-        case undecided, viewport, fits(PenroseCore.Edge)
+        case undecided, viewport, pan, fits(PenroseCore.Edge)
     }
     private var scrollTarget = ScrollTarget.undecided
     private var travel: CGFloat = 0
@@ -419,7 +469,9 @@ struct CanvasHost: NSViewRepresentable {
         guard delta != .zero, !phase.contains(.cancelled) else { return }
 
         if case .undecided = scrollTarget {
-            if studio.preferences.scrollToCycle, momentum.isEmpty, studio.tool == .place, press == nil, !space,
+            if space || scrollbars.contains(point) {
+                scrollTarget = .pan
+            } else if studio.preferences.scrollToCycle, momentum.isEmpty, studio.tool == .place, press == nil,
                flags.intersection([.command, .option]).isEmpty,
                abs(delta.y) >= abs(delta.x), let edge = preview?.edge,
                let pointer, length(point - pointer) < 4,
@@ -443,7 +495,9 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
 
-        if precise && !flags.contains(.command) {
+        if case .pan = scrollTarget {
+            pan(CGPoint(x: delta.x, y: -delta.y) * (precise ? 1 : 24))
+        } else if precise && !flags.contains(.command) {
             pan(CGPoint(x: delta.x, y: -delta.y))
         } else {
             zoom(by: exp(delta.y * (precise ? 0.008 : 0.085)), around: point)
@@ -480,7 +534,9 @@ struct CanvasHost: NSViewRepresentable {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "1": studio.choose(studio.family.kinds[0])
             case "2": studio.choose(studio.family.kinds[1])
-            case "3": if studio.family.kinds.count > 2 { studio.choose(studio.family.kinds[2]) }
+            case "3", "4", "5", "6":
+                let index = Int(event.charactersIgnoringModifiers ?? "") ?? 0
+                if index > 0 && index <= studio.family.kinds.count { studio.choose(studio.family.kinds[index - 1]) }
             case "r": studio.rotate(step)
             case "p": studio.use(.place)
             case "e": studio.use(.erase)
@@ -514,10 +570,11 @@ struct CanvasHost: NSViewRepresentable {
             entry.target = self
         }
         if let i {
-            item("Inspect \(studio.tiles[i].kind.title)…", #selector(inspect))
+            item("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect))
             menu.addItem(.separator())
             item("Rotate Left \(studio.family.degrees)°", #selector(left))
             item("Rotate Right \(studio.family.degrees)°", #selector(right))
+            if studio.canFlip { item("Flip Tile", #selector(flipTile)) }
             menu.addItem(.separator())
             item("Remove Tile", #selector(removeTile))
         } else {
@@ -527,6 +584,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     @objc private func left() { rotateActive(1) }
     @objc private func right() { rotateActive(-1) }
+    @objc private func flipTile() { studio.flip() }
     @objc private func removeTile() { studio.remove(studio.selection) }
     @objc private func inspect() { studio.inspection = studio.selected }
     @objc private func fitAll() { fit() }
@@ -535,16 +593,16 @@ struct CanvasHost: NSViewRepresentable {
     // of the edge when necessary to keep the preview visible.
     private func choiceLabels(_ proposal: Preview) -> [String] {
         proposal.choices.map { tile in
-            let repeated = proposal.choices.filter { $0.kind == tile.kind }.count > 1
-            return tile.kind.title + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
+            let repeated = proposal.choices.contains { $0.kind == tile.kind && $0.mirrored == tile.mirrored && $0.turn != tile.turn }
+            return tile.poseTitle + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
         }
     }
 
     private func drawChoices(at p: CGPoint, _ proposal: Preview) {
         let labels: [String]
         if let tile = proposal.tile {
-            labels = studio.document.strict ? choiceLabels(proposal) :
-                ["\(tile.kind.title)   \(proposal.index + 1) / \(proposal.choices.count)"]
+            labels = studio.document.strict && proposal.choices.count <= 4 ? choiceLabels(proposal) :
+                ["\(tile.poseTitle)   \(proposal.index + 1) / \(proposal.choices.count)"]
         } else {
             labels = ["No fit"]
         }
@@ -552,9 +610,10 @@ struct CanvasHost: NSViewRepresentable {
         let widths = labels.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 18 }
         let w = widths.reduce(6, +)
         let center = proposal.tile.map { viewPoint($0.center) } ?? p
-        let x = max(6, min(bounds.width - w - 6, p.x - w/2))
+        let gutter = CanvasScrollbars.thickness
+        let x = max(6, min(bounds.width - gutter - w - 6, p.x - w/2))
         var y = center.y >= p.y ? p.y - 51 : p.y + 21
-        if y < 5 || y + 31 > bounds.height - 5 { y = center.y >= p.y ? p.y + 21 : p.y - 51 }
+        if y < gutter + 5 || y + 31 > bounds.height - 5 { y = center.y >= p.y ? p.y + 21 : p.y - 51 }
         let box = CGRect(x: x, y: y, width: w, height: 30)
         let ink = NSColor(srgbRed: 0.08, green: 0.18, blue: 0.21, alpha: 1)
         (verdict == .legal ? ink : NSColor.systemRed).setFill()
@@ -563,31 +622,130 @@ struct CanvasHost: NSViewRepresentable {
         for (i, label) in labels.enumerated() {
             let rect = CGRect(x: start, y: y + 3, width: widths[i], height: 24)
             let highlighted = verdict == .legal && (i == proposal.index || labels.count == 1)
+            var labelColor = NSColor.white
             if highlighted, let tile = proposal.tile {
-                studio.preferences.style.color(tile.kind).setFill()
+                let swatch = studio.preferences.style.color(tile.kind)
+                if swatch.brightnessComponent > 0.73 { labelColor = ink }
+                swatch.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
             }
             (label as NSString).draw(at: CGPoint(x: start + 9, y: y + 7.5),
-                withAttributes: [.font: font, .foregroundColor: highlighted ? ink : NSColor.white])
+                withAttributes: [.font: font, .foregroundColor: labelColor])
             start += widths[i]
+        }
+    }
+
+    // Only the stationary paper and placed tiles are cached. Selection,
+    // defects, analysis, choices and the translucent preview stay live.
+    private struct BoardFrame: Equatable {
+        let bounds, imageRect: CGRect
+        let anchor: CGPoint
+        let scale, density: CGFloat
+        let style: TileStyle
+        let dots, cheer, marks, bars, red, blue, refined: Bool
+        let lifted: Int?
+        let gridPreview: Tile?
+    }
+    private var lastFrame: BoardFrame?
+    private var boardImage: CGImage?
+    #if DEBUG
+    var cachedPixelSize: CGSize? {
+        boardImage.map { CGSize(width: $0.width, height: $0.height) }
+    }
+    #endif
+
+    private func drawBoard(in context: CGContext, anchor: CGPoint, lines: [[AmmannGrid.Segment]]?) {
+        let flags = studio.document, prefs = studio.preferences
+        // AppKit can report an identity CTM on a Retina display. Use the
+        // full device transform, including the backing scale. Align both
+        // ends of the image to pixels to avoid resampling on pointer moves.
+        let device = context.userSpaceToDeviceSpaceTransform
+        let density = hypot(device.a, device.b)
+        let pixels = context.convertToDeviceSpace(bounds).integral
+        let imageRect = context.convertToUserSpace(pixels)
+        let key = BoardFrame(bounds: bounds, imageRect: imageRect, anchor: anchor, scale: scale, density: density,
+                             style: prefs.style, dots: prefs.dots, cheer: prefs.cheerEnabled,
+                             marks: flags.marks, bars: flags.bars, red: flags.redBars, blue: flags.blueBars,
+                             refined: flags.refined, lifted: moving?.index,
+                             gridPreview: lines != nil && allowed && preview?.edge != nil ? preview?.tile : nil)
+        func paint(_ c: CGContext) {
+            c.saveGState()
+            defer { c.restoreGState() }
+            drawPaper(in: c, anchor: anchor)
+            var tiles = moving?.rest ?? studio.tiles
+            let large = studio.family == .rhombs && tiles.count > 500
+            if large {
+                // Expand the visible box by a full tile diameter.
+                let area = bounds.insetBy(dx: -2.1 * scale, dy: -2.1 * scale)
+                let rotation = turn
+                tiles = tiles.filter { area.contains(anchor + $0.origin.point.applying(rotation) * scale) }
+                if scale * density < 1 {
+                    // Keep long worms visible when individual tiles are subpixel.
+                    var pixels = Set<SIMD2<Int>>()
+                    for tile in tiles {
+                        let p = (anchor + tile.origin.point.applying(rotation) * scale) * density
+                        pixels.insert(SIMD2(Int(floor(p.x)), Int(floor(p.y))))
+                    }
+                    c.scaleBy(x: 1 / density, y: 1 / density)
+                    c.setFillColor(TileArt.ink.cgColor)
+                    c.fill(pixels.map { CGRect(x: $0.x, y: $0.y, width: 1, height: 1) })
+                    return
+                }
+            }
+            c.translateBy(x: anchor.x, y: anchor.y)
+            c.scaleBy(x: scale, y: scale)
+            c.rotate(by: angle)
+            let detail = !large || scale * density >= 6
+            TileArt.draw(tiles, in: c, scale: scale, marks: detail && key.marks, bars: detail && key.bars,
+                         style: key.style, refined: key.refined, grid: lines,
+                         redBars: key.red, blueBars: key.blue, cheer: key.cheer && (!large || scale * density >= 16))
+        }
+        // Bypass the bitmap during continuous pan, zoom and resize.
+        guard key == lastFrame else {
+            lastFrame = key
+            boardImage = nil
+            paint(context)
+            return
+        }
+        let width = Int(pixels.width), height = Int(pixels.height)
+        if boardImage == nil, width > 0, height > 0, width * height <= 16_000_000,
+           let rgb = CGColorSpace(name: CGColorSpace.sRGB),
+           let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: rgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+            bitmap.scaleBy(x: density, y: density)
+            bitmap.translateBy(x: -imageRect.minX, y: -imageRect.minY)
+            paint(bitmap)
+            boardImage = bitmap.makeImage()
+        }
+        guard let boardImage else { paint(context); return }
+        context.draw(boardImage, in: imageRect)
+    }
+
+    private func drawPaper(in c: CGContext, anchor: CGPoint) {
+        if studio.preferences.cheerEnabled {
+            Gingerbread.draw(in: c, bounds: bounds, anchor: anchor)
+        } else {
+            let paper = NSColor(srgbRed: 249/255, green: 248/255, blue: 244/255, alpha: 1)
+            c.setFillColor(paper.cgColor)
+            c.fill(bounds)
+            let grid: CGFloat = 24
+            c.setFillColor(NSColor(srgbRed: 0.38, green: 0.40, blue: 0.39, alpha: 0.19).cgColor)
+            if studio.preferences.dots {
+                for x in stride(from: anchor.x.truncatingRemainder(dividingBy: grid), through: bounds.width, by: grid) {
+                    for y in stride(from: anchor.y.truncatingRemainder(dividingBy: grid), through: bounds.height, by: grid) {
+                        c.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+                    }
+                }
+            }
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        let paper = NSColor(srgbRed: 249/255, green: 248/255, blue: 244/255, alpha: 1)
-        c.setFillColor(paper.cgColor)
-        c.fill(bounds)
         let anchor = viewPoint(.zero)
-        let grid: CGFloat = 24
-        c.setFillColor(NSColor(srgbRed: 0.38, green: 0.40, blue: 0.39, alpha: 0.19).cgColor)
-        if studio.preferences.dots {
-            for x in stride(from: anchor.x.truncatingRemainder(dividingBy: grid), through: bounds.width, by: grid) {
-                for y in stride(from: anchor.y.truncatingRemainder(dividingBy: grid), through: bounds.height, by: grid) {
-                    c.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
-                }
-            }
-        }
+        let flags = studio.document
+        let lines = visibleGrid()
+        drawBoard(in: c, anchor: anchor, lines: lines)
         c.saveGState()
         defer {
             c.restoreGState()
@@ -598,11 +756,6 @@ struct CanvasHost: NSViewRepresentable {
         c.translateBy(x: anchor.x, y: anchor.y)
         c.scaleBy(x: scale, y: scale)
         c.rotate(by: angle)
-        let visible = moving?.rest ?? studio.tiles
-        let flags = studio.document
-        let lines = visibleGrid()
-        TileArt.draw(visible, in: c, scale: scale, marks: flags.marks, bars: flags.bars,
-                     style: studio.preferences.style, refined: flags.refined, grid: lines)
         let red = NSColor(srgbRed: 0.84, green: 0.17, blue: 0.20, alpha: 1)
         let good = NSColor(srgbRed: 0.00, green: 0.38, blue: 0.37, alpha: 1)
         c.setLineJoin(.round)
@@ -654,10 +807,14 @@ struct CanvasHost: NSViewRepresentable {
             if let tile = proposal.tile {
                 c.saveGState()
                 c.setAlpha(allowed ? 0.56 : 0.26)
+                // Confine the transparency buffer to the preview, including its strokes.
+                let pad = max(0.2, 4 / scale)
+                c.clip(to: tile.path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad))
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
                 let ghost = lines != nil && proposal.edge != nil ? [allowed ? (previewLines?.ghost ?? []) : []] : nil
                 TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars,
-                             style: studio.preferences.style, refined: flags.refined, grid: ghost)
+                             style: studio.preferences.style, refined: flags.refined, grid: ghost,
+                             redBars: flags.redBars, blueBars: flags.blueBars, cheer: studio.preferences.cheerEnabled)
                 c.endTransparencyLayer()
                 c.restoreGState()
                 c.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])

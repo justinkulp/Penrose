@@ -1,5 +1,23 @@
 import SwiftUI
+import Combine
 import PenroseCore
+
+enum CheerMode: String, Codable {
+    case automatic, on, off
+
+    func isEnabled(on date: Date, timeZone: TimeZone = .current) -> Bool {
+        switch self {
+        case .on: return true
+        case .off: return false
+        case .automatic:
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let month = calendar.component(.month, from: date)
+            let day = calendar.component(.day, from: date)
+            return (month == 12 && day >= 23) || (month == 1 && day <= 2)
+        }
+    }
+}
 
 /// Display and input preferences belong to this Mac, independently of saved boards.
 @MainActor final class Preferences: ObservableObject {
@@ -7,10 +25,15 @@ import PenroseCore
     @Published var dots: Bool { didSet { persist() } }
     @Published var style: TileStyle { didSet { persist() } }
 
+    @Published var cheerMode: CheerMode { didSet { persist(); refreshCheer() } }
+    @Published private(set) var cheerEnabled: Bool
+    private var dateChanges: AnyCancellable?
+
     private struct State: Codable {
         var scrollToCycle = true
         var dots = true
         var style = TileStyle()
+        var cheerMode: CheerMode?
     }
 
     private static let key = "Penrose.preferences.v1"
@@ -23,11 +46,49 @@ import PenroseCore
         scrollToCycle = state.scrollToCycle
         dots = state.dots
         style = state.style
+        let mode: CheerMode = restore ? (state.cheerMode ?? .automatic) : .off
+        cheerMode = mode
+        cheerEnabled = mode.isEnabled(on: Date())
     }
+
+    /// Observe the local day even when the board window is closed. Isolated
+    /// checks can exercise the setting without changing the running Dock icon.
+    func startCheer() {
+        guard savesChanges, dateChanges == nil else { return }
+        let events: [Notification.Name] = [.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, .NSSystemClockDidChange]
+        let local = events.map { NotificationCenter.default.publisher(for: $0) }
+        let wake = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+        dateChanges = Publishers.MergeMany(local + [wake])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshCheer() }
+        refreshCheer(forceIcon: true)
+    }
+
+    private func refreshCheer(forceIcon: Bool = false) {
+        let enabled = cheerMode.isEnabled(on: Date())
+        if enabled != cheerEnabled { cheerEnabled = enabled }
+        else if !forceIcon { return }
+        guard dateChanges != nil else { return }
+        NSApp.applicationIconImage = enabled ? Self.cheerIcon : nil
+    }
+
+    private static let cheerIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "Cheer", withExtension: "png") {
+            return NSImage(contentsOf: url)
+        }
+        #if DEBUG
+        // swift run has no .app bundle. Omit the source path from release binaries.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return NSImage(contentsOf: root.appendingPathComponent("Resources/Cheer.png"))
+        #else
+        return nil
+        #endif
+    }()
 
     private func persist() {
         guard savesChanges else { return }
-        let state = State(scrollToCycle: scrollToCycle, dots: dots, style: style)
+        let state = State(scrollToCycle: scrollToCycle, dots: dots, style: style, cheerMode: cheerMode)
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -54,7 +115,16 @@ struct PreferencePane: View {
     private var general: some View {
         VStack(alignment: .leading, spacing: 9) {
             Toggle("Scroll to cycle through placements", isOn: $preferences.scrollToCycle)
-            Text("When several tiles fit an edge, scroll vertically over it to preview each choice. Tab works with either setting.")
+            Text("Scroll over an edge to cycle fits. Hold Space while scrolling to pan instead. Tab cycles with either setting.")
+                .font(.callout).foregroundStyle(Color.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, 5)
+            Picker("Cheer mode", selection: $preferences.cheerMode) {
+                Text("Automatic").tag(CheerMode.automatic)
+                Text("On").tag(CheerMode.on)
+                Text("Off").tag(CheerMode.off)
+            }.pickerStyle(.segmented)
+            Text("Automatic adds seasonal decorations and a festive Dock icon from December 23 through January 2.")
                 .font(.callout).foregroundStyle(Color.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -93,6 +163,13 @@ struct PreferencePane: View {
             Toggle("Show dot grid", isOn: $preferences.dots)
             Toggle("Monochrome lines", isOn: $preferences.style.monochromeBars)
             Divider()
+            Text("Boyle-Steinhardt C4 and F4").font(.headline)
+            HStack(spacing: 24) {
+                ColorPicker("Red pattern", selection: lineColor(red: true), supportsOpacity: false)
+                ColorPicker("Blue pattern", selection: lineColor(red: false), supportsOpacity: false)
+            }
+            .disabled(preferences.style.monochromeBars)
+            Divider()
             HStack {
                 Spacer()
                 Button("Reset Appearance") {
@@ -103,6 +180,13 @@ struct PreferencePane: View {
             }
         }
         .padding(24)
+    }
+
+    private func lineColor(red: Bool) -> Binding<Color> {
+        Binding(
+            get: { Color(nsColor: preferences.style.barColor(red: red)) },
+            set: { preferences.style.setBarColor(NSColor($0), red: red) }
+        )
     }
 
     private func palette(_ kind: Kind) -> Binding<Color> {

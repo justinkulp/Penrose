@@ -25,9 +25,11 @@ struct PatchActions: View {
     @ObservedObject var studio: Studio
     var body: some View {
         Group {
-            Button { studio.operation = .inflate } label: {
-                Label(PatchOperation.inflate.title(for: studio.family) + "…", systemImage: "arrow.up.left.and.arrow.down.right")
-            }.keyboardShortcut("i", modifiers: [.shift, .command])
+            if !studio.family.isBoyle {
+                Button { studio.operation = .inflate } label: {
+                    Label(PatchOperation.inflate.title(for: studio.family) + "…", systemImage: "arrow.up.left.and.arrow.down.right")
+                }.keyboardShortcut("i", modifiers: [.shift, .command])
+            }
             if studio.family == .kites {
                 Button { studio.operation = .scaled } label: {
                     Label("Convert to rhombs (×φ)…", systemImage: "diamond")
@@ -39,14 +41,16 @@ struct PatchActions: View {
                 }
             }
         }.disabled(studio.tiles.isEmpty)
-        Divider()
+        if !studio.family.isBoyle { Divider() }
         Toggle("Show forced moves and dead ends", isOn: Binding(
             get: { studio.analysis != nil }, set: { studio.showAnalysis($0) }))
             .keyboardShortcut("g", modifiers: [.command])
-        Divider()
-        Button { studio.holesVisible = true } label: {
-            Label("Inspect holes…", systemImage: "circle.dashed")
-        }.disabled(studio.tiles.isEmpty)
+        if !studio.family.isBoyle {
+            Divider()
+            Button { studio.holesVisible = true } label: {
+                Label("Inspect holes…", systemImage: "circle.dashed")
+            }.disabled(studio.tiles.isEmpty)
+        }
         if studio.family.isPenrose {
             Button { studio.decapodVisible = true } label: {
                 Label("Build decapod…", systemImage: "seal")

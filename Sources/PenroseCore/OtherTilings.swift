@@ -10,6 +10,7 @@ public enum OtherTilings {
 
     public static func example(_ family: Family) -> [Tile] {
         switch family {
+        case .boyleC4, .boyleF4: return BoyleSamples.tiles(family)
         case .octagonal, .socolar:
             var cut = Cut(origin: .zero(order: family.order), phase: .zero, m: 1, n: 1)
             let radius: CGFloat = family == .octagonal ? 4.55 : 5.4
@@ -32,6 +33,7 @@ public enum OtherTilings {
               tiles.allSatisfy({ $0.kind.family == family }) else {
             throw Failure("Choose one 8-fold or 12-fold patch.")
         }
+        guard !family.isBoyle else { throw Failure("Inflation is unavailable for the doubled tile sets.") }
         guard tiles.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) else {
             throw Failure("The coordinates exceed the supported range.")
         }

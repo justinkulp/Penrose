@@ -4,6 +4,10 @@ import PenroseCore
 extension GeometryTests {
     func otherChecks() throws {
         for family in Family.allCases where !family.isPenrose {
+            if family.isBoyle {
+                try boyleChecks(family)
+                continue
+            }
             let n = family.order
             let zero = Vertex.zero(order: n)
             let kinds = Kind.allCases.filter { $0.family == family }

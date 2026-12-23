@@ -3,12 +3,17 @@
 /// coordinates. + follows that traversal, - opposes it. The app's 18°
 /// view rotation applies to the whole patch, including the hole.
 public enum Decapod {
-    /// A connected, two-layer collar of 70 ordinary editable rhombs.
-    /// An invalid word returns an empty patch.
-    public static func exterior(_ word: String) -> [Tile] {
-        guard word.utf8.count == 10, word.allSatisfy({ $0 == "+" || $0 == "-" }) else { return [] }
+    /// Total number of three-rhomb cells on each of the ten outward rays.
+    /// The original collar already contains two per ray.
+    public static let wormLengths = 2...10_000
+
+    /// Each extra step appends 30 ordinary editable rhombs. An invalid word
+    /// or length returns an empty patch.
+    public static func exterior(_ word: String, wormLength: Int = 2) -> [Tile] {
+        guard wormLengths.contains(wormLength), word.utf8.count == 10,
+              word.allSatisfy({ $0 == "+" || $0 == "-" }) else { return [] }
         var result: [Tile] = []
-        result.reserveCapacity(70)
+        result.reserveCapacity(30 * wormLength + 10)
 
         // The singular pentagrid through zero gives ten radial strips.
         // Take the first two triple crossings of each strip. Each is a
@@ -43,8 +48,39 @@ public enum Decapod {
             }
             put(.thick, r, 7)
         }
+        guard wormLength > 2 else { return result }
+        // Triple crossings along a singular grid ray have spacings 1 and φ.
+        // Their cells translate the rim edge outward by 2 sin(72°) or 2 sin(36°).
+        let long = (0..<10).map { Vertex.unit($0 - 2) - Vertex.unit($0 + 2) }
+        let short = (0..<10).map { Vertex.unit($0 - 1) - Vertex.unit($0 + 1) }
+        var offset = zip(long, short).map { $0 + $1 }
+        for isLong in longCells.prefix(wormLength).dropFirst(2) {
+            for j in 0..<10 {
+                // Reuse the collar template resolved by this rim sign.
+                // The short template starts one long step beyond the rim.
+                let start = 7 * j + (isLong ? 0 : 3)
+                let delta = isLong ? offset[j] : offset[j] - long[j]
+                for k in start..<(start + 3) {
+                    let next = result[k].translated(by: delta)
+                    result.append(next)
+                }
+                offset[j] = offset[j] + (isLong ? long[j] : short[j])
+            }
+        }
         return result
     }
+
+    // Fibonacci order L → LS, S → L. The seed already contains the image of L.
+    private static let longCells: [Bool] = {
+        var letters = [true, false]
+        var i = 1
+        while letters.count < wormLengths.upperBound {
+            letters.append(true)
+            if letters[i] { letters.append(false) }
+            i += 1
+        }
+        return letters
+    }()
 
     /// For this particular unit, all-single-arrow decagon, the ten
     /// rotations of one marked cartwheel are the only possible fillings.

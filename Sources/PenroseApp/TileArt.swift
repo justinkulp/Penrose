@@ -6,6 +6,11 @@ extension Kind {
         switch self {
         case .thick, .kite, .octSquare, .dodecSquare, .triSquare: return 0
         case .hexagon: return 2
+        case .c4Square, .f4Square: return 0
+        case .c4Rhomb, .f4Hexagon: return 3
+        case .c4Octagon, .f4Dodecagon, .f4DodecagonB: return 4
+        case .f4TriangleA: return 5
+        case .f4TriangleB: return 6
         default: return 1
         }
     }
@@ -16,8 +21,8 @@ struct TileStyle: Equatable, Codable {
     static let standardWidth: CGFloat = 1.45
     var outlineWidth = standardWidth
     var monochromeBars = false
-    private static let defaults = [0xF9B85B, 0x52B6B0, 0xAD95DA]
-    private static let pale = [0xFDE6C4, 0xC1E5DF, 0xE2D9F2]
+    private static let defaults = [0xF9B85B, 0x52B6B0, 0xAD95DA, 0x65CBEA, 0xF07793, 0x5869AD, 0xA676C6]
+    private static let pale = [0xFDE6C4, 0xC1E5DF, 0xE2D9F2, 0xB5E6F8, 0xFAC1CF, 0xA5B1E1, 0xD0AEED]
     private var large = defaults[0]
     private var small = defaults[1]
     // Absence of the third swatch is valid in earlier preferences.
@@ -27,7 +32,8 @@ struct TileStyle: Equatable, Codable {
         switch index {
         case 0: return large
         case 1: return small
-        default: return third ?? Self.defaults[2]
+        case 2: return third ?? Self.defaults[2]
+        default: return Self.defaults[index]
         }
     }
 
@@ -35,16 +41,33 @@ struct TileStyle: Equatable, Codable {
         TileArt.rgb(swatch(kind.paletteIndex))
     }
 
-    mutating func setColor(_ value: NSColor, for kind: Kind) {
-        guard let c = value.usingColorSpace(.sRGB) else { return }
+    private var patternRed: Int?
+    private var patternBlue: Int?
+
+    func barColor(red: Bool) -> NSColor {
+        TileArt.rgb(red ? patternRed ?? 0xCF1732 : patternBlue ?? 0x164FAB)
+    }
+
+    mutating func setBarColor(_ value: NSColor, red: Bool) {
+        guard let rgb = Self.packed(value) else { return }
+        if red { patternRed = rgb } else { patternBlue = rgb }
+    }
+
+    private static func packed(_ value: NSColor) -> Int? {
+        guard let c = value.usingColorSpace(.sRGB) else { return nil }
         func byte(_ component: CGFloat) -> Int {
             Int((max(0, min(1, component)) * 255).rounded())
         }
-        let rgb = (byte(c.redComponent) << 16) | (byte(c.greenComponent) << 8) | byte(c.blueComponent)
+        return (byte(c.redComponent) << 16) | (byte(c.greenComponent) << 8) | byte(c.blueComponent)
+    }
+
+    mutating func setColor(_ value: NSColor, for kind: Kind) {
+        guard let rgb = Self.packed(value) else { return }
         switch kind.paletteIndex {
         case 0: large = rgb
         case 1: small = rgb
-        default: third = rgb == Self.defaults[2] ? nil : rgb
+        case 2: third = rgb == Self.defaults[2] ? nil : rgb
+        default: break
         }
     }
 
@@ -67,7 +90,7 @@ enum TileArt {
                 blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
-    private static let ink = rgb(0x203847)
+    static let ink = rgb(0x203847)
     private static let paper = rgb(0xF9F8F4)
     private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4, 0x846307].map(rgb)
     private static let phi = (1 + CGFloat(5).squareRoot()) / 2
@@ -99,26 +122,30 @@ enum TileArt {
     static func draw(_ tiles: [Tile], in context: CGContext, scale: CGFloat,
                      marks: Bool, bars: Bool, fill: Bool = true,
                      style: TileStyle = TileStyle(), refined: Bool = true,
-                     grid: [[AmmannGrid.Segment]]? = nil) {
+                     grid: [[AmmannGrid.Segment]]? = nil,
+                     redBars: Bool = true, blueBars: Bool = true, cheer: Bool = false) {
         context.saveGState()
         defer { context.restoreGState() }
         for layer in layers(tiles, scale: scale, marks: marks, bars: bars, fill: fill,
-                            style: style, refined: refined, grid: grid) {
+                            style: style, refined: refined, grid: grid,
+                            redBars: redBars, blueBars: blueBars, cheer: cheer) {
             layer.paint(in: context)
         }
     }
 
     static func layers(_ tiles: [Tile], scale: CGFloat, marks: Bool, bars: Bool,
                        fill: Bool = true, style: TileStyle, defects: Patch? = nil,
-                       refined: Bool = true, grid: [[AmmannGrid.Segment]]? = nil) -> [Layer] {
+                       refined: Bool = true, grid: [[AmmannGrid.Segment]]? = nil,
+                       redBars: Bool = true, blueBars: Bool = true, cheer: Bool = false) -> [Layer] {
         guard scale > 0, let family = tiles.first?.kind.family else { return [] }
         let useA1 = refined && (family == .socolar || family == .octagonal)
-        let directions = family.order == 12 && !useA1
+        let directions = family.order == 12 && !useA1 && !family.isBoyle
         var coverage = [Vertex: Int]()
-        let fills = (0..<3).map { _ in CGMutablePath() }
+        let fills = (0..<(family.isBoyle ? 7 : 3)).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
         let lines = lineColors.map { _ in CGMutablePath() }
         let arrows = CGMutablePath(), dots = CGMutablePath(), rings = CGMutablePath()
+        var arrowPaths = [BoyleArrow.Ink: CGMutablePath]()
         let radius = min(4.1 / scale, 0.052)
         let width = min(TileStyle.standardWidth / scale, 0.024)
 
@@ -130,12 +157,39 @@ enum TileArt {
             outline.addPath(polygon)
             guard marks || bars else { continue }
 
+            if family.isBoyle && bars {
+                for segment in tile.boyleLines where segment.isRed ? redBars : blueBars {
+                    let path = lines[segment.isRed ? 0 : 1]
+                    path.move(to: segment.a)
+                    path.addLine(to: segment.b)
+                }
+            }
+            if family.isBoyle {
+                guard marks else { continue }
+                for (edge, symbol) in zip(tile.edges, tile.boyleArrows) {
+                    if arrowPaths[symbol.ink] == nil { arrowPaths[symbol.ink] = CGMutablePath() }
+                    let path = arrowPaths[symbol.ink]!
+                    let a = edge.a.point, b = edge.b.point
+                    // On F4 a colored chord can carry a color alone. Its
+                    // whole length matters even when there is no chevron.
+                    if symbol.ink != .black {
+                        path.move(to: a)
+                        path.addLine(to: b)
+                    }
+                    if symbol.tag != 0 {
+                        let length = hypot(b.x - a.x, b.y - a.y)
+                        let size = min(3.6 / scale, 0.034, length * 0.22)
+                        addArrow(edge, to: path, size: size / length, bars: false, tag: symbol.tag)
+                    }
+                }
+                continue
+            }
             let edges = tile.edges
             if !family.isPenrose {
                 for (i, edge) in edges.enumerated() {
                     if marks {
                         let d = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
-                        coverage[edge.a, default: 0] += (d - edge.direction + family.order) % family.order
+                        coverage[edge.a, default: 0] += (d - edge.direction + edge.directionOrder) % edge.directionOrder
                     }
                     if bars && directions {
                         let path = lines[edge.direction % 6]
@@ -191,14 +245,35 @@ enum TileArt {
                 layers.append(Layer(id: "tiles-\(i)", path: fills[i], color: style.fillColor(i, bars: bars)))
             }
         }
+        if cheer && fill && family == .rhombs {
+            layers += CheerArt.layers(tiles)
+            if bars {
+                layers.append(Layer(id: "cheer-wash", path: outline, color: paper.withAlphaComponent(0.66)))
+            }
+        }
         layers.append(Layer(id: "outlines", path: outline, color: ink,
                             stroke: width * style.outlineWidth / TileStyle.standardWidth))
         if bars {
             for i in lines.indices where !lines[i].isEmpty {
-                layers.append(Layer(id: directions ? "direction-\(i)" : "ammann-\(i)", path: lines[i],
-                                    color: style.monochromeBars ? .black : lineColors[i],
-                                    stroke: width * (useA1 ? 0.88 : 1.15)))
+                let id = family.isBoyle ? (i == 0 ? "ammann-red" : "ammann-blue") :
+                    (directions ? "direction-\(i)" : "ammann-\(i)")
+                let color = family.isBoyle ? style.barColor(red: i == 0) : lineColors[i]
+                layers.append(Layer(id: id, path: lines[i],
+                                    color: style.monochromeBars ? .black : color,
+                                    stroke: width * (useA1 || family.isBoyle ? 0.88 : 1.15)))
             }
+        }
+        for symbol in [BoyleArrow.Ink.black, .cyan, .purple, .red] {
+            guard let path = arrowPaths[symbol] else { continue }
+            let color: NSColor
+            switch symbol {
+            case .black: color = ink
+            case .cyan: color = rgb(0x0083A9)
+            case .red: color = rgb(0xCF1732)
+            case .purple: color = rgb(0x773591)
+            }
+            layers.append(Layer(id: "arrow-\(symbol)", path: path, color: color,
+                                stroke: min((symbol == .black ? 1.55 : 2.25) / scale, 0.022), join: .round))
         }
         if !arrows.isEmpty {
             layers.append(Layer(id: "arrows", path: arrows, color: ink, stroke: width * 1.2, join: .round))
@@ -263,10 +338,11 @@ enum TileArt {
         CGPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y))
     }
 
-    private static func addArrow(_ e: Edge, to path: CGMutablePath, size r: CGFloat, bars: Bool) {
-        let tail = (e.tag > 0 ? e.a : e.b).point
-        let head = (e.tag > 0 ? e.b : e.a).point
-        let count = abs(e.tag)
+    private static func addArrow(_ e: Edge, to path: CGMutablePath, size r: CGFloat, bars: Bool, tag: Int? = nil) {
+        let sign = tag ?? e.tag
+        let tail = (sign > 0 ? e.a : e.b).point
+        let head = (sign > 0 ? e.b : e.a).point
+        let count = abs(sign)
         // Move singles off the two intersecting Ammann lines at the midpoint.
         let center = point(tail, head, bars && count == 1 ? 0.68 : 0.5)
         let dx = (head.x - tail.x) * r, dy = (head.y - tail.y) * r

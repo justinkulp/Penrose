@@ -15,6 +15,8 @@ extension Edge {
 }
 
 extension Tile {
+    var poseTitle: String { kind.title + (mirrored ? " (flipped)" : "") }
+
     var path: CGPath {
         let p = CGMutablePath()
         p.addLines(between: vertices.map(\.point))
@@ -33,13 +35,44 @@ extension Tile {
 
     func spun(_ step: Int) -> Tile {
         let n = kind.orientationCount
-        let after = Tile(kind, turn: (turn + step + n) % n)
+        let after = Tile(kind, turn: (turn + step + n) % n, mirrored: mirrored)
         return after.translated(by: origin + pivot - after.pivot)
     }
 
-    static func floating(_ kind: Kind, turn: Int, center: CGPoint) -> Tile {
-        let shape = Tile(kind, turn: turn)
+    static func floating(_ kind: Kind, turn: Int, mirrored: Bool = false, center: CGPoint) -> Tile {
+        let shape = Tile(kind, turn: turn, mirrored: mirrored)
         return shape.translated(by: .near(center - shape.center, order: kind.family.order))
+    }
+}
+
+/// Spatial lookup for long P3 worms. The pointer can select an edge up to
+/// 1.15 units away. An attached rhomb and any touching rhomb each have
+/// diameter < 2, so their origins lie within 1.15 + 2 + 2 < 6 units.
+/// Only the search is approximate. Patch checks the original lattice tiles.
+struct RhombIndex {
+    private var cells = [SIMD2<Int>: [Int]]()
+
+    init?(_ tiles: [Tile]) {
+        guard tiles.count > 4096, tiles.first?.kind.family == .rhombs else { return nil }
+        for (i, tile) in tiles.enumerated() {
+            cells[Self.cell(tile.origin.point), default: []].append(i)
+        }
+    }
+
+    private static func cell(_ point: CGPoint) -> SIMD2<Int> {
+        SIMD2(Int(floor(point.x / 6)), Int(floor(point.y / 6)))
+    }
+
+    func indices(near point: CGPoint) -> [Int] {
+        let key = Self.cell(point)
+        var result: [Int] = []
+        for x in -1...1 {
+            for y in -1...1 {
+                if let bucket = cells[key &+ SIMD2(x, y)] { result += bucket }
+            }
+        }
+        // Preserve tie breaking at vertices and selection of the top tile.
+        return result.sorted()
     }
 }
 
@@ -51,9 +84,9 @@ struct Preview {
     var index: Int = 0
     var tile: Tile? { choices.isEmpty ? nil : choices[index] }
 
-    init(point p: CGPoint, scale: CGFloat, patch: Patch, kind: Kind, turn: Int,
+    init(point p: CGPoint, scale: CGFloat, patch: Patch, kind: Kind, turn: Int, mirrored: Bool = false,
          strict: Bool, dragging: Bool, free: Bool) {
-        let floating = Tile.floating(kind, turn: turn, center: p)
+        let floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
         let magnet = min(0.26, max(0.11, 17 / scale))
         if !free {
             let nearby = patch.boundary.compactMap { edge -> (Edge, CGFloat)? in
@@ -63,12 +96,24 @@ struct Preview {
 
             let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }
             func candidates(_ e: Edge) -> [Tile] {
-                kinds.flatMap { patch.placements(on: e, kind: $0, strict: strict) }
+                let fits = kinds.flatMap { patch.placements(on: e, kind: $0, strict: strict) }
+                // A drag moves an existing piece. Never silently exchange
+                // its decoration for a different face as it snaps.
+                if dragging && kind.family.isBoyle {
+                    return fits.filter { $0.mirrored == mirrored && $0.turn == turn }
+                }
+                return fits
             }
             // Pointing directly at an open edge also reports blocked edges.
             if let (nearest, distance) = nearby.first, distance < magnet, !dragging {
                 edge = nearest
                 choices = candidates(nearest)
+                if kind.family.isBoyle {
+                    // Prefer the brush face, keeping every other fit for Tab.
+                    let sameFace: (Tile) -> Bool = { $0.kind == kind && $0.mirrored == mirrored }
+                    index = choices.firstIndex(where: { sameFace($0) && $0.turn == turn })
+                        ?? choices.firstIndex(where: sameFace) ?? 0
+                }
                 return
             }
 
@@ -81,6 +126,7 @@ struct Preview {
                     guard distance < magnet || (!dragging && candidate.path.contains(p)) else { continue }
                     let cost = distance + (candidate.kind == kind ? 0 : 0.38)
                         + (candidate.turn == turn ? 0 : 0.03)
+                        + (candidate.kind == kind && candidate.mirrored != mirrored ? 0.05 : 0)
                     if cost < best {
                         best = cost
                         target = (e, options, i)

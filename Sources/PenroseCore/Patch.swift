@@ -11,6 +11,7 @@ public struct Patch: Sendable {
     public let mismatchedVertices: [Vertex]
 
     private let family: Family?
+    private let boyle: BoylePatch?
     private let shapes: [Shape]
     private let open: [Span: Edge]
     private let stars: [Vertex: Star]
@@ -19,6 +20,20 @@ public struct Patch: Sendable {
 
     public init(_ tiles: [Tile]) {
         family = tiles.first?.kind.family
+        if let family, family.isBoyle {
+            let marked = BoylePatch(tiles.filter { $0.kind.family == family })
+            boyle = marked
+            boundary = marked.boundary
+            mismatchedEdges = marked.mismatchedEdges
+            mismatchedVertices = marked.mismatchedVertices
+            shapes = []
+            open = [:]
+            stars = [:]
+            heads = [:]
+            conflicts = []
+            return
+        }
+        boyle = nil
         shapes = tiles.map(Shape.init)
         var open = [Span: Edge]()
         var badEdges = [Edge]()
@@ -60,6 +75,7 @@ public struct Patch: Sendable {
 
     public func check(_ tile: Tile) -> Verdict {
         guard family == nil || tile.kind.family == family else { return .blocked }
+        if let boyle { return boyle.check(tile) }
         let candidate = Shape(tile)
         if shapes.contains(where: { $0.blocks(candidate) }) { return .blocked }
 
@@ -81,7 +97,9 @@ public struct Patch: Sendable {
     /// Glue an edge of the requested kind in reverse to the exposed edge,
     /// putting the new tile on its right. Include all distinct decorations.
     public func placements(on edge: Edge, kind: Kind, strict: Bool) -> [Tile] {
-        guard kind.family == family, open[Span(edge.a, edge.b)] == edge else { return [] }
+        guard kind.family == family else { return [] }
+        if let boyle { return boyle.placements(on: edge, kind: kind, strict: strict) }
+        guard open[Span(edge.a, edge.b)] == edge else { return [] }
         var matches = [Tile]()
         var defects = [Tile]()
         let template = Tile(kind)
