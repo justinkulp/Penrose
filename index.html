@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penrose for Mac</title>
+<meta name="description" content="Build Penrose, Ammann–Beenker and 12-fold tilings, one tile at a time. For macOS 14 and later.">
+<link rel="icon" href="icon.png">
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#faf9f5; color:#19343f; font:17px/1.55 system-ui,sans-serif }
+  main { max-width:1240px; margin:auto; padding:0 5% 48px }
+  a { color:#096761; text-underline-offset:.22em }
+  nav,nav span { display:flex; align-items:center; gap:10px }
+  nav { padding:21px 0; border-bottom:1px solid #d9dfdb; justify-content:space-between; font-size:15px }
+  nav span { font-weight:700; font-size:20px; letter-spacing:-.04em }
+  nav img { width:43px; height:43px }
+  header { display:grid; grid-template-columns: .87fr 1.4fr; align-items:center; gap:5%; padding:clamp(42px,7vw,92px) 0 }
+  h1 { margin:0; font-size:clamp(52px,6.9vw,86px); letter-spacing:-.063em; line-height:1.06 }
+  p { margin:12px 0; color:#40545b }
+  header p { margin:19px 0 27px; max-width:35ch; font-size:clamp(18px,1.6vw,21px) }
+  header img { width:100%; border:1px solid #dae0dd; border-radius:14px; box-shadow:0 17px 40px -12px #213b4233 }
+  .download { display:inline-flex; align-items:center; gap:12px; padding:13px 22px; border-radius:12px; background:#096761; color:white; text-decoration:none; font-weight:600 }
+  .download:hover { background:#084f4a }
+  small { display:block; margin-top:13px; color:#52656b; font-size:14px }
+  section { border-top:1px solid #d9dfdb; padding:32px 0; display:grid; grid-template-columns:1fr 1fr; gap:7% }
+  h2 { margin:0; font-size:23px; letter-spacing:-.03em }
+  footer { padding-top:22px; border-top:1px solid #d9dfdb; display:flex; flex-wrap:wrap; gap:24px; font-size:15px }
+  @media (max-width:800px) {
+    main { max-width:610px }
+    header,section { grid-template-columns:1fr; gap:28px }
+    header p { max-width:none }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav><span><img src="icon.png" alt="">Penrose</span><a href="https://github.com/justinkulp/Penrose">View on GitHub ↗</a></nav>
+  <header>
+    <div>
+      <h1>Penrose</h1>
+      <p>Build a tiling one tile at a time. Explore Penrose rhombs, kites and darts, then try 8-fold and 12-fold patterns.</p>
+      <a class="download" href="https://github.com/justinkulp/Penrose/releases/download/v0.7.0/Penrose-0.7.0.zip"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a>
+      <small>Version 0.7.0 · macOS 14 or later<br>Apple silicon and Intel</small>
+    </div>
+    <img src="tabletop.png" alt="A patch of gold and teal Penrose rhombs with matching arrows in the Mac app.">
+  </header>
+  <section>
+    <div>
+      <h2>Opening Penrose</h2>
+      <p>Unzip the download, move Penrose to Applications and open it. Apple hasn’t notarized this app, so macOS may show a warning.</p>
+      <p>If you trust this copy, click <strong>Done</strong>, then go to <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> for Penrose. <a href="https://support.apple.com/en-us/102445">Apple’s guide</a></p>
+    </div>
+    <div>
+      <h2>Your first tile</h2>
+      <p>Hover over an edge, scroll or press Tab to cycle through the legal placements, then click to place a tile. Press A to show Ammann lines.</p>
+      <p>For future versions, choose <strong>Penrose → Check for Updates…</strong> or turn on automatic checks in <strong>Settings → Updates</strong>. The updater is built in.</p>
+    </div>
+  </section>
+  <footer>
+    <a href="https://github.com/justinkulp/Penrose#first-moves">Controls and examples</a>
+    <a href="https://github.com/justinkulp/Penrose/releases">Release notes and checksums</a>
+    <a href="appcast.xml">Signed update feed</a>
+  </footer>
+</main>
+</body>
+</html>
