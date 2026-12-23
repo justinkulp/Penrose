@@ -1,6 +1,6 @@
 # Penrose progress
 
-Keep all source, commits and generated app local. The running copy may contain the user's current work. Do not quit it automatically. Use the isolated UI check in AGENTS.md.
+The GitHub repository is private for review. Keep generated apps local and get consent before further pushes or publication. The running copy may contain the user's current work. Do not quit it automatically. Use the isolated UI check in AGENTS.md.
 
 - Local source 0.7.0 (build 10) includes all five boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, P2/P3 conversion, forced moves, hole search, P3 decapods and PDF/SVG export.
 - A toggles lines. The Ammann–Beenker and Socolar boards now default to the refined Boyle–Steinhardt A1 decoration. Their Markings menus retain the earlier overlays. The Stampfli square–triangle board retains edge colors.
@@ -13,7 +13,8 @@ Keep all source, commits and generated app local. The running copy may contain t
 - [x] Build ad-hoc signed universal Mac ZIPs and verify both architectures. GitHub-only distribution, no paid Apple enrollment or notarization.
 - [x] Add the Updates settings tab. Sparkle builds include Check for Updates and separate opt-ins for checks and installation. Ordinary local builds stay offline.
 - [x] Rehearse signing and verification locally. Sparkle rejected the modified ZIP and feed. In an isolated test, 0.7.0 restored all five boards, Recents and preferences written by 0.6.1.
-- [ ] Once authorized, set up the GitHub repository, Pages and the permanent Sparkle key. Follow [RELEASING.md](RELEASING.md). No remote or permanent key is configured yet.
+- [x] Create the private GitHub repository and connect the local project to it for review.
+- [ ] Before distribution, agree on public access, set up GitHub Pages and create the permanent Sparkle key. Follow [RELEASING.md](RELEASING.md).
 - [ ] Publish the first update-enabled GitHub Release and signed feed. Confirm the hosted checks and a clean download on Apple silicon and Intel.
 - [ ] Test a live upgrade between two signed releases. Confirm boards and preferences survive installation and relaunch.
 
