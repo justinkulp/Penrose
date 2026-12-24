@@ -37,12 +37,16 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | Pan | Drag either scrollbar, hold Space and drag or scroll, or use two fingers away from placement choices. Space-scroll pans even over a choice. |
 | Zoom and fit | Pinch, ⌘-scroll, mouse wheel away from choices, + or −. Press ⇧F or ⌘0 to fit. |
 | Undo and redo | ⌘Z and ⇧⌘Z |
-| Save a JSON copy or open one | ⌘S and ⌘O |
+| New workspace tab | Click **+** or press ⌘T |
+| Next or previous tab | ⌃Tab or ⌃⇧Tab. Drag the tabs to change their order. |
+| Save the active tab as JSON or open files in tabs | ⌘S and ⌘O |
 | Help | ⌘/ |
 
 On launch, **See Updates** opens the notes for this build. From there you can view the GitHub releases in a local build or check for updates in a Sparkle build. Dismiss the welcome with × or start editing.
 
-Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Single-click a file to open it. Press ⌘B again to hide the browser. When you return, open folders stay expanded and the last saved or opened file is highlighted. You can also use **File → Open Recent** or drop a file or folder onto the window.
+Each **tab** is a separate workspace with all seven boards. Press **⌘T** for a blank board in the current family. To try two different moves from the same position, right-click a tab and choose **Duplicate Tab**. An unsaved copy opens beside it, including all current edits. Undo in the copy starts at that position. Click a tab to switch. Each tab keeps its own undo history, zoom and pan while open. Drag a tab left or right to rearrange it. A dot marks unsaved changes. Click **×** to close a tab.
+
+Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Click a file to open it in a tab. If it’s already open, Penrose selects that tab and keeps its edits. To reload the file from disk, use **File → Revert to Saved**. You can undo a reload. Press ⌘B again to hide the browser. Expanded folders stay open and the active tab’s file is highlighted. You can also use **File → Open Recent** or drop files or a folder onto the window.
 
 Use **Examples** at the top of the sidebar to load a sample. **Appearance** opens the tile colors, outlines and line options. **Settings → General** (⌘,) controls scroll cycling, Q/E rotation, contextual tips and **Show shortcut labels**. Hide the key labels for a quieter toolbar and palette. Shortcuts and tooltips still work. Tips for navigation, examples, cycling and decapods retire after you use those controls.
 
@@ -50,7 +54,7 @@ The **Festive Dock icon** defaults to Automatic from December 23 through January
 
 Expand **Statistics** for counts by tile type, holes, exposed edges, edge and vertex defects, and covered area. A hole is a bounded empty region. For an edge-to-edge board with C connected components, V vertices, E edges and T tiles, the count is E − V + C − T. Point contacts connect components. Exposed edges include hole rims. Area uses the actual polygons, with a long kite or dart edge, an uncut parent edge for C4/F4, or an ordinary tile edge as one unit.
 
-Opening a file replaces the entire workspace and can be undone. Choosing an example replaces only the current board. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
+Penrose restores your open tabs, their order and unsaved boards on launch. Use ⌘S to keep a separate file. Choosing an example replaces only the current board in the active tab. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
 
 Use **File → Export PDF** (⇧⌘E), **Export SVG** or the export icon to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 

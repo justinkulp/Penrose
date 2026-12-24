@@ -17,6 +17,7 @@ case "$mode" in
         [[ ! -e $config ]] || fail "$config already exists. Keep the same repository and signing key."
         ;;
     --package)
+        bash Scripts/check-privacy.sh
         [[ -f $config ]] || fail "Set up GitHub and a release key first. See RELEASING.md."
         repository=$(read_plist "$config" repository)
         valid_repo "$repository" || fail "Expected OWNER/REPOSITORY in $config."

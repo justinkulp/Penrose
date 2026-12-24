@@ -16,7 +16,7 @@ enum Tool: String, CaseIterable {
 }
 
 // All tabletops travel together, independently of the viewport.
-struct Workspace: Codable {
+struct Workspace: Codable, Equatable {
     var version = 1
     var family: Family = .rhombs
     var rhombs = Example.rosette.tiles(.rhombs)
@@ -38,7 +38,7 @@ struct Workspace: Codable {
         case octagonalA1, socolarA1, c4Lines, f4Lines
     }
 
-    private struct Lines: Codable {
+    private struct Lines: Codable, Equatable {
         var red = true
         var blue = true
     }
@@ -130,7 +130,11 @@ struct Workspace: Codable {
     }
 
     static func read(_ data: Data) throws -> Workspace {
-        let doc = try JSONDecoder().decode(Workspace.self, from: data)
+        try JSONDecoder().decode(Workspace.self, from: data).validated()
+    }
+
+    func validated() throws -> Workspace {
+        let doc = self
         guard (1...3).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
         for family in Family.allCases {
             guard let list = doc.board(family) else { continue }
@@ -151,7 +155,22 @@ struct Workspace: Codable {
 }
 
 @MainActor final class Studio: ObservableObject {
-    @Published private(set) var document: Workspace
+    @Published private var tabs: [WorkspaceTab]
+    @Published private var active: WorkspaceTab
+    private let session: TabSession?
+
+    var tabCount: Int { tabs.count }
+    var activeTabID: UUID { active.item.id }
+    var tabItems: [WorkspaceTabItem] { tabs.map { $0.item } }
+    var lastBoard: URL? { active.item.url }
+    private(set) var document: Workspace {
+        get { active.document }
+        set {
+            objectWillChange.send()
+            active.document = newValue
+            session?.write(active)
+        }
+    }
     @Published private(set) var brush: Kind
     @Published private(set) var turn: Int
     @Published private(set) var brushMirrored = false
@@ -236,29 +255,18 @@ struct Workspace: Codable {
     @Published var decapodVisible = false
     @Published var operation: PatchOperation?
     @Published var inspection: Tile?
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
+    var canUndo: Bool { !active.undo.isEmpty }
+    var canRedo: Bool { !active.redo.isEmpty }
     let preferences: Preferences
     private var changes: AnyCancellable?
     weak var canvas: TableView?
     private(set) var patch: Patch
-    private struct Change {
-        let state: Workspace
-        let fit: Bool
-        let file: Bool
-        let source: URL?
-    }
-    private var undoStack: [Change] = []
-    private var redoStack: [Change] = []
-    // 0.7 cannot decode these new boards. Leave its last session intact.
-    private let restoreKey = "Penrose.table.v3"
     private let savesSession: Bool
     @Published var showingBoards = false
     @Published private(set) var recent: [URL] = []
     @Published private(set) var folder: URL?
     @Published var libraryRevision = 0
     @Published var expandedFolders = Set<URL>()
-    @Published private(set) var lastBoard: URL?
     private let recentKey = "Penrose.recent"
     private let folderKey = "Penrose.folder"
 
@@ -275,13 +283,19 @@ struct Workspace: Codable {
         return tiles[i]
     }
 
-    init(restore: Bool = true) {
+    init(restore: Bool = true, tabDefaults: UserDefaults? = nil) {
         preferences = Preferences(restore: restore)
         savesSession = restore
         let defaults = UserDefaults.standard
-        let saved = restore ? (defaults.data(forKey: restoreKey) ?? defaults.data(forKey: "Penrose.table.v1")) : nil
-        let state = (try? saved.map(Workspace.read)) ?? Workspace()
-        document = state
+        let store = (restore ? defaults : tabDefaults).map(TabSession.init)
+        session = store
+        let initial = store?.load() ?? {
+            let tab = WorkspaceTab(Workspace())
+            return (tabs: [tab], active: tab)
+        }()
+        tabs = initial.tabs
+        active = initial.active
+        let state = initial.active.document
         patch = Patch(state.tiles)
         let kind = state.family.kinds[0]
         brush = kind
@@ -298,35 +312,31 @@ struct Workspace: Codable {
         }
     }
 
-    private func persist() {
-        guard savesSession, let data = try? JSONEncoder().encode(document) else { return }
-        UserDefaults.standard.set(data, forKey: restoreKey)
-    }
-
     private func apply(_ state: Workspace, fit: Bool) {
-        if showsWelcome { showsWelcome = false }
         let changedFamily = state.family != family
-        selection = nil
-        savedGrid = nil
         document = state
-        patch = Patch(state.tiles)
-        boardRevision &+= 1
-        if analysisEnabled { showAnalysis(true, extrapolating: changedFamily ? .off : inference) }
-        canUndo = !undoStack.isEmpty
-        canRedo = !redoStack.isEmpty
         if changedFamily {
             brush = family.kinds[0]
             turn = brush.initialTurn
             brushMirrored = false
         }
-        persist()
-        canvas?.boardChanged(fit: changedFamily || fit)
+        selection = nil
+        reloadCanvas(fit: changedFamily || fit)
+        if analysisEnabled { showAnalysis(true, extrapolating: changedFamily ? .off : inference) }
     }
 
-    private func commit(_ state: Workspace, fit: Bool = false, file: Bool = false) {
-        undoStack.append(Change(state: document, fit: fit, file: file, source: lastBoard))
-        if undoStack.count > 150 { undoStack.removeFirst() }
-        redoStack.removeAll()
+    private func reloadCanvas(fit: Bool) {
+        if showsWelcome { showsWelcome = false }
+        savedGrid = nil
+        patch = Patch(tiles)
+        boardRevision &+= 1
+        canvas?.boardChanged(fit: fit)
+    }
+
+    private func commit(_ state: Workspace, fit: Bool = false, includeDisplay: Bool = false) {
+        active.undo.append(.init(state: document, fit: fit, includeDisplay: includeDisplay))
+        if active.undo.count > 150 { active.undo.removeFirst() }
+        active.redo.removeAll()
         apply(state, fit: fit)
     }
 
@@ -338,24 +348,21 @@ struct Workspace: Codable {
     }
 
     // Undoing a placement must not change the current rules or overlays.
-    private func restore(_ change: Change) {
+    private func restore(_ change: WorkspaceTab.Change) {
         var state = change.state
-        if !change.file {
-            state.copyDisplay(from: document)
-        }
-        if change.file { lastBoard = change.source }
+        if !change.includeDisplay { state.copyDisplay(from: document) }
         apply(state, fit: change.fit)
     }
 
     func undo() {
-        guard let last = undoStack.popLast() else { return }
-        redoStack.append(Change(state: document, fit: last.fit, file: last.file, source: lastBoard))
+        guard let last = active.undo.popLast() else { return }
+        active.redo.append(.init(state: document, fit: last.fit, includeDisplay: last.includeDisplay))
         restore(last)
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(Change(state: document, fit: next.fit, file: next.file, source: lastBoard))
+        guard let next = active.redo.popLast() else { return }
+        active.undo.append(.init(state: document, fit: next.fit, includeDisplay: next.includeDisplay))
         restore(next)
     }
 
@@ -402,13 +409,11 @@ struct Workspace: Codable {
         state.redBars = red
         state.blueBars = blue
         document = state
-        persist()
         canvas?.refreshBrush(preserve: true)
     }
 
     func set(_ flag: WritableKeyPath<Workspace, Bool>, _ value: Bool) {
         document[keyPath: flag] = value
-        persist()
         canvas?.refreshBrush(preserve: true)
     }
 
@@ -504,17 +509,28 @@ struct Workspace: Codable {
 
     private func remember(_ url: URL) {
         let url = url.resolvingSymlinksInPath()
-        lastBoard = url
         recent = [url] + recent.filter { $0 != url }.prefix(11)
         libraryRevision += 1
         if savesSession { UserDefaults.standard.set(recent.map(\.path), forKey: recentKey) }
     }
 
     func saveBoard(_ url: URL) throws {
+        try saveBoard(url, tab: active)
+    }
+
+    private func saveBoard(_ url: URL, tab: WorkspaceTab) throws {
+        let destination = url.resolvingSymlinksInPath()
+        guard !tabs.contains(where: { $0 !== tab && $0.item.url == destination }) else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [
+                NSLocalizedDescriptionKey: "This file is open in another tab. Choose a different name."
+            ])
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(document).write(to: url, options: .atomic)
-        remember(url)
+        try encoder.encode(tab.document).write(to: destination, options: .atomic)
+        tab.markSaved(at: destination)
+        session?.write(tab)
+        remember(destination)
     }
 
     func export(_ format: FigureExporter.Format) {
@@ -534,16 +550,23 @@ struct Workspace: Codable {
         } catch { NSAlert(error: error).runModal() }
     }
 
-    func save() {
+    func save() { _ = save(active) }
+
+    private func save(_ tab: WorkspaceTab) -> Bool {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.directoryURL = folder
-        panel.nameFieldStringValue = "Penrose.json"
-        panel.title = "Save all boards"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        panel.directoryURL = tab.item.url?.deletingLastPathComponent() ?? folder
+        let suggestedName = tab.item.title == "Untitled" ? "Penrose" : tab.item.title
+        panel.nameFieldStringValue = tab.item.url?.lastPathComponent ?? suggestedName + ".json"
+        panel.title = "Save all boards in “\(tab.item.title)”"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
         do {
-            try saveBoard(url)
-        } catch { NSAlert(error: error).runModal() }
+            try saveBoard(url, tab: tab)
+            return true
+        } catch {
+            NSAlert(error: error).runModal()
+            return false
+        }
     }
 
     func open() {
@@ -551,15 +574,32 @@ struct Workspace: Codable {
         panel.allowedContentTypes = [.json]
         panel.directoryURL = folder
         panel.title = "Open Penrose boards"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        openBoard(url)
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { openBoard(url) }
     }
 
     func readBoard(_ url: URL) throws {
-        let state = try Workspace.read(Data(contentsOf: url))
-        tool = .place
-        commit(state, fit: true, file: true)
-        remember(url)
+        guard canChangeTabs else { return }
+        let source = url.resolvingSymlinksInPath()
+        if let tab = tabs.first(where: { $0.item.url == source }) {
+            selectTab(tab.item.id)
+        } else {
+            let state = try Workspace.read(Data(contentsOf: source))
+            insertTab(WorkspaceTab(state, url: source))
+        }
+        remember(source)
+    }
+
+    func revertToSaved() {
+        guard let url = lastBoard, canChangeTabs else { return }
+        do {
+            let state = try Workspace.read(Data(contentsOf: url))
+            if state != document { commit(state, fit: true, includeDisplay: true) }
+            objectWillChange.send()
+            active.markSaved(at: url)
+            session?.write(active)
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func openBoard(_ url: URL) {
@@ -570,5 +610,124 @@ struct Workspace: Codable {
             alert.informativeText = "Choose a Penrose JSON file with valid, non-overlapping tiles."
             alert.runModal()
         }
+    }
+}
+
+extension Studio {
+    // Sheets may be computing a result for the current workspace.
+    var canChangeTabs: Bool {
+        canvas?.window?.attachedSheet == nil && !holesVisible && !decapodVisible &&
+        operation == nil && !helpVisible && inspection == nil
+    }
+
+    private func blankTab() -> WorkspaceTab {
+        var state = Workspace()
+        state.family = family
+        state.tiles = []
+        state.copyDisplay(from: document)
+        return WorkspaceTab(state, title: availableTitle("Untitled"))
+    }
+
+    private func availableTitle(_ base: String) -> String {
+        let names = Set(tabs.map { $0.item.title })
+        var title = base
+        var number = 1
+        while names.contains(title) {
+            number += 1
+            title = "\(base) \(number)"
+        }
+        return title
+    }
+
+    func newTab() {
+        guard canChangeTabs else { return }
+        insertTab(blankTab())
+    }
+
+    func duplicateTab(_ id: UUID) {
+        guard canChangeTabs, let index = tabs.firstIndex(where: { $0.item.id == id }) else { return }
+        let source = tabs[index]
+        let title = availableTitle(source.item.title + " copy")
+        // Copy the in-memory boards, leaving the file association and undo history behind.
+        let copy = WorkspaceTab(source.document, title: title, dirty: true)
+        copy.editor = source === active ? currentEditor : source.editor
+        insertTab(copy, at: index + 1)
+    }
+
+    private func insertTab(_ tab: WorkspaceTab, at index: Int? = nil) {
+        tabs.insert(tab, at: index ?? tabs.endIndex)
+        session?.write(tab)
+        activate(tab)
+    }
+
+    func selectTab(_ id: UUID) {
+        guard canChangeTabs, let tab = tabs.first(where: { $0.item.id == id }) else { return }
+        activate(tab)
+    }
+
+    private var currentEditor: WorkspaceTab.Editor {
+        .init(tool: tool, brush: brush, turn: turn, mirrored: brushMirrored,
+              selection: selection, viewport: canvas?.viewport,
+              analysis: analysisEnabled, inference: inference)
+    }
+
+    private func activate(_ tab: WorkspaceTab) {
+        guard active !== tab else { return }
+        active.editor = currentEditor
+        if analysisEnabled { showAnalysis(false) }
+        active = tab
+        let editor = tab.editor
+        brush = editor?.brush ?? family.kinds[0]
+        turn = editor?.turn ?? brush.initialTurn
+        brushMirrored = editor?.mirrored ?? false
+        tool = editor?.tool ?? .place
+        selection = editor?.selection
+        reloadCanvas(fit: editor?.viewport == nil)
+        if let view = editor?.viewport { canvas?.viewport = view }
+        if let editor, editor.analysis { showAnalysis(true, extrapolating: editor.inference) }
+        session?.record(tabs, selected: activeTabID)
+    }
+
+    func cycleTab(_ direction: Int) {
+        guard canChangeTabs, tabs.count > 1, let index = tabs.firstIndex(where: { $0 === active }) else { return }
+        activate(tabs[(index + direction.signum() + tabs.count) % tabs.count])
+    }
+
+    func moveTab(_ id: UUID, to index: Int) {
+        guard canChangeTabs, tabs.indices.contains(index),
+              let from = tabs.firstIndex(where: { $0.item.id == id }), from != index else { return }
+        var order = tabs
+        let tab = order.remove(at: from)
+        order.insert(tab, at: index)
+        tabs = order
+        session?.record(tabs, selected: activeTabID)
+    }
+
+    func closeTab(_ id: UUID) {
+        guard canChangeTabs, let index = tabs.firstIndex(where: { $0.item.id == id }) else { return }
+        let tab = tabs[index]
+        if tab.item.isDirty {
+            let alert = NSAlert()
+            alert.messageText = "Save changes to “\(tab.item.title)” before closing?"
+            let location = tab.item.url.map { $0.path + "\n\n" } ?? ""
+            alert.informativeText = location + "Unsaved changes to the boards in this tab will be lost."
+            alert.addButton(withTitle: "Save…")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: guard save(tab) else { return }
+            case .alertThirdButtonReturn: break
+            default: return
+            }
+        }
+        tabs.remove(at: index)
+        if tabs.isEmpty {
+            insertTab(blankTab())
+        } else if active === tab {
+            activate(tabs[min(index, tabs.count - 1)])
+        } else {
+            session?.record(tabs, selected: activeTabID)
+        }
+        session?.remove(id)
     }
 }

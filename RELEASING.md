@@ -15,7 +15,7 @@ bash Scripts/release.sh --rehearse
 
 - `--manual` writes a universal ZIP and SHA-256 checksum in `dist/`. This is a standalone build for manual installation.
 - `--rehearse` packages the updater using an ephemeral key and an inactive feed URL. It verifies the extracted app, signatures, build number and download URL, then changes the ZIP and feed to check that verification fails. Leave those test files in `.build/`.
-- Update builds download [Sparkle 2.11.0](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0) on first use. [Scripts/sparkle.sh](Scripts/sparkle.sh) pins the SHA-256 from its [package manifest](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Package.swift). When upgrading Sparkle, update both values and rerun the rehearsal.
+- Update builds download [Sparkle 2.11.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1) on first use. [Scripts/sparkle.sh](Scripts/sparkle.sh) pins the SHA-256 from its [package manifest](https://github.com/sparkle-project/Sparkle/blob/2.11.1/Package.swift). When upgrading Sparkle, update both values and rerun the rehearsal.
 
 ## Signing and hosting
 
@@ -29,6 +29,10 @@ Penrose uses one repository, [justinkulp/Penrose](https://github.com/justinkulp/
 4. Create a dedicated `gh-pages` branch for the feed. In **Settings → Pages**, select **Deploy from a branch**, then `gh-pages` and `/(root)`. Use the [GitHub Pages branch instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site). The expected URL is `https://OWNER.github.io/REPOSITORY/appcast.xml`. Check it against the actual Pages URL before sharing the app.
 
 The first update-enabled version needs a manual install, including for users of 0.6.1. The [first-open instructions](README.md#install) apply. Ad-hoc signing provides no Apple notarization. Sparkle authenticates subsequent updates using the key embedded in that first copy.
+
+## Review release files
+
+Run `bash Scripts/check-privacy.sh` after staging the release. Packaging repeats the check. It inspects the Git index for research boards, private file types, local home paths, common credential patterns and screenshot metadata. Review the staged diff and screenshots visually as well. Capture only the isolated test app. Use standard sRGB and omit display profiles, EXIF and text chunks.
 
 ## Prepare and publish each version
 

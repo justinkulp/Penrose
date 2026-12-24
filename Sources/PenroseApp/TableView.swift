@@ -81,6 +81,28 @@ struct CanvasHost: NSViewRepresentable {
     func world(_ p: CGPoint) -> CGPoint { ((p - midpoint) * (1 / scale) + focus).applying(turn.inverted()) }
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    struct Viewport: Equatable {
+        let scale: CGFloat
+        let focus: CGPoint
+        let automaticFit: Bool
+        let size: CGSize
+    }
+
+    var viewport: Viewport {
+        get { Viewport(scale: scale, focus: focus, automaticFit: automaticFit, size: bounds.size) }
+        set {
+            // Edits can leave a fitted view off-center until the next resize.
+            if newValue.automaticFit && newValue.size != bounds.size {
+                fit()
+                return
+            }
+            automaticFit = newValue.automaticFit
+            scale = newValue.scale
+            focus = newValue.focus
+            updateScale()
+        }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         guard newSize.width > 0 && newSize.height > 0 else { return }
@@ -182,6 +204,7 @@ struct CanvasHost: NSViewRepresentable {
         liftedLines = nil
         hoverIndex = nil
         panning = false
+        scrollTarget = .undecided
         space = false
         status()
         needsDisplay = true
@@ -498,6 +521,8 @@ struct CanvasHost: NSViewRepresentable {
                 phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [],
                 flags: NSEvent.ModifierFlags = [], time: TimeInterval) {
         if !momentum.isEmpty {
+            // A gesture from the previous tab cannot pan the new one.
+            if case .undecided = scrollTarget { return }
             if case .fits = scrollTarget { return }
         } else {
             let newGesture = phase.contains(.began) || phase.contains(.mayBegin)
@@ -559,7 +584,20 @@ struct CanvasHost: NSViewRepresentable {
         if let pointer { hover(pointer) }
     }
 
+    private func cycleWorkspaceTab(with event: NSEvent) -> Bool {
+        guard event.keyCode == 48 else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        guard flags == .control || flags == [.control, .shift] else { return false }
+        studio.cycleTab(flags.contains(.shift) ? -1 : 1)
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        cycleWorkspaceTab(with: event) || super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
+        if cycleWorkspaceTab(with: event) { return }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         let step = event.modifierFlags.contains(.shift) ? -1 : 1
         switch event.keyCode {
@@ -567,7 +605,7 @@ struct CanvasHost: NSViewRepresentable {
             space = true
             preview = nil
             needsDisplay = true
-        case 48: cycle(step)
+        case 48 where !event.modifierFlags.contains(.control): cycle(step)
         case 51, 117: studio.remove(studio.selection)
         case 53:
             resetInput()

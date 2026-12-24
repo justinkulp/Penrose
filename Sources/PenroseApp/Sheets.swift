@@ -119,9 +119,11 @@ struct Guide: View {
                 shortcut("A / M", "Lines / Marks", "I", "Inspect selection")
                 shortcut("Space + drag", "Pan", "⇧F", "Fit tiles")
                 shortcut("⌘Z / ⇧⌘Z", "Undo / Redo", "⌘N", "Clear current board")
+                shortcut("⌘T", "New tab", "⌃Tab / ⌃⇧Tab", "Next / previous tab")
             }.font(.system(size: 12))
             Text("Show or hide shortcut labels in Settings → General. Hover over a control to check its shortcut.")
-            Text("Each tile set keeps its own board. Use ⌘S to save a copy and ⌘O to open it. ⌘B toggles the folder browser. File → Export saves the current patch as PDF or SVG.")
+            Text("Use + or ⌘T to start a blank board in a new tab. Click a tab to switch, or drag it to change the order. Right-click a tab and choose Duplicate Tab to try a different move on a copy. A dot marks unsaved changes.")
+            Text("Each tab holds seven boards, one per tile family. ⌘S saves that tab as a JSON file. ⌘O opens files in tabs. ⌘B toggles the folder browser. File → Export saves the current patch as PDF or SVG.")
                 .foregroundStyle(Color.quiet)
         }
     }

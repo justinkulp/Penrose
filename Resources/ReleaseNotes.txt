@@ -1,10 +1,9 @@
-Penrose 0.9.0
+Penrose 0.9.1
 
-• Choose Patch → Extend around defects on a rhomb board to grow around an open decapod. Dashed lines show interruptions across the core. Red hatching marks conflicts. Place all adds one compatible round.
-• Choose Patch → Extend Ammann lines to test placements across gaps on Penrose, Boyle’s C4 and Boyle’s F4 boards.
-• Open Statistics to count tiles, holes, exposed edges and defects, and see the covered area.
-• Press F to flip a mirrorable tile and ⇧F to fit the board. Settings → General offers Q/E rotation and optional shortcut labels.
-• Ammann–Beenker squares now have eight decorated orientations. C4 and F4 try both faces during a drag and start new boards with both line patterns hidden.
-• The festive Dock icon follows the season. Turn on Cheer mode separately in Appearance.
+• Open several workspaces in tabs. Click + or press ⌘T for a blank board in the current tile family. Drag tabs to rearrange them.
+• Right-click a tab and choose Duplicate Tab to try a different move. The copy keeps your unsaved edits and view, and starts its own undo history.
+• Press Control-Tab or Control-Shift-Tab to switch tabs. Tab and Shift-Tab still cycle tile placements.
+• Reopening an open file selects its tab. Use File → Revert to Saved to reload from disk. You can undo a reload.
+• Updates now use Sparkle 2.11.1.
 
-Saved boards keep the same format as 0.8.0. Line predictions apply to the current round and cannot establish a unique infinite tiling.
+Penrose restores open tabs and unsaved work when you return. Saved JSON files use the same format as before. Each file contains the boards in one tab.

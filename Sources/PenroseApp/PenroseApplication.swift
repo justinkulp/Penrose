@@ -9,6 +9,7 @@ import PenroseCore
     var body: some Scene {
         Window("Penrose", id: "table") {
             Workbench(studio: studio, updates: updates)
+                .focusedSceneObject(studio)
                 .frame(minWidth: 860, minHeight: 622)
                 .ignoresSafeArea()
                 .preferredColorScheme(.light)
@@ -52,8 +53,14 @@ import PenroseCore
 
 private struct TableCommands: Commands {
     @ObservedObject var studio: Studio
+    @FocusedObject private var focusedTable: Studio?
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("New Tab") { studio.newTab() }.keyboardShortcut("t").disabled(!studio.canChangeTabs)
+            if studio.tabCount > 1 && focusedTable === studio {
+                Button("Close Tab") { studio.closeTab(studio.activeTabID) }
+                    .keyboardShortcut("w").disabled(!studio.canChangeTabs)
+            }
             Button("Clear Current Board") { studio.start(nil) }.keyboardShortcut("n")
             Button("Open Boards…") { studio.open() }.keyboardShortcut("o")
             Menu("Open Recent") {
@@ -65,6 +72,8 @@ private struct TableCommands: Commands {
             }.disabled(studio.recent.isEmpty)
             Button("Browse Folder…") { studio.chooseFolder() }
             Button("Save Boards As…") { studio.save() }.keyboardShortcut("s")
+            Button("Revert to Saved") { studio.revertToSaved() }
+                .disabled(studio.lastBoard == nil || !studio.canChangeTabs)
             Divider()
             Button("Export PDF…") { studio.export(.pdf) }.disabled(studio.tiles.isEmpty)
                 .keyboardShortcut("e", modifiers: [.shift, .command])
@@ -106,6 +115,13 @@ private struct TableCommands: Commands {
             }
         }
         CommandGroup(after: .toolbar) {
+            Button("Show Previous Tab") { studio.cycleTab(-1) }
+                .keyboardShortcut("[", modifiers: [.shift, .command])
+                .disabled(studio.tabCount < 2 || !studio.canChangeTabs)
+            Button("Show Next Tab") { studio.cycleTab(1) }
+                .keyboardShortcut("]", modifiers: [.shift, .command])
+                .disabled(studio.tabCount < 2 || !studio.canChangeTabs)
+            Divider()
             Button(studio.showingBoards ? "Show Tile Palette" : "Show Boards") {
                 studio.toggleBoards()
             }.keyboardShortcut("b")
@@ -195,6 +211,7 @@ struct Workbench: View {
         VStack(spacing: 0) {
             header
             Color.rule.frame(height: 1)
+            WorkspaceTabBar(studio: studio)
             HStack(spacing: 0) {
                 Group {
                     if studio.showingBoards { BoardShelf(studio: studio) }
@@ -224,11 +241,14 @@ struct Workbench: View {
         .background(Color.shell)
         .tint(.pine)
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, url.isFileURL else { return false }
-            if url.hasDirectoryPath { studio.browse(url) }
-            else if url.pathExtension.lowercased() == "json" { studio.openBoard(url) }
-            else { return false }
-            return true
+            var handled = false
+            for url in urls where url.isFileURL {
+                if url.hasDirectoryPath { studio.browse(url) }
+                else if url.pathExtension.lowercased() == "json" { studio.openBoard(url) }
+                else { continue }
+                handled = true
+            }
+            return handled
         }
         .sheet(isPresented: $studio.holesVisible) { HolePane(studio: studio) }
         .sheet(isPresented: $studio.decapodVisible) { DecapodSheet(studio: studio) }

@@ -782,19 +782,226 @@ import PenroseCore
         studio.start(nil)
         let children = try BoardFolder.children(root)
         require(children.count == 2 && children[0].hasDirectoryPath, "Folder tree lists nested folders and JSON")
+        let original = studio.activeTabID
         try studio.readBoard(children[1])
-        require(studio.tiles == state.tiles && studio.recent == [file.resolvingSymlinksInPath()] && studio.lastBoard == file.resolvingSymlinksInPath(), "Open saved board and deduplicate Recents")
-        require(studio.lastBoard?.path == children[1].path, "Current file highlighted in folder")
-        snapshot("boards")
+        require(studio.activeTabID == original && studio.tabItems.count == 1 && studio.tiles.isEmpty &&
+                studio.tabItems[0].isDirty && studio.recent == [file.resolvingSymlinksInPath()],
+                "Opening an open file preserves unsaved edits and deduplicates Recents")
+        studio.revertToSaved()
+        require(studio.document == state && !studio.tabItems[0].isDirty, "Revert to the saved workspace")
         studio.undo()
-        require(studio.tiles.isEmpty, "Undo opening a file")
+        require(studio.tiles.isEmpty && studio.tabItems[0].isDirty, "Undo reload in its own tab")
         studio.redo()
+        require(studio.lastBoard?.path == children[1].path, "Current file highlighted in folder")
         let leaf = try BoardFolder.children(children[0])
         try studio.readBoard(leaf[0])
-        require(studio.tiles == pattern.tiles && studio.recent.count == 2, "Open nested file")
+        let second = studio.activeTabID
+        require(studio.document == pattern && studio.recent.count == 2 && !studio.canUndo && second != original,
+                "Open a nested file in a fresh tab with independent history")
+        snapshot("boards")
+        studio.toggleBoards()
+        studio.choose(.thin)
+        studio.rotate(1)
+        let turn = studio.turn
+        studio.selection = 2
+        canvas.zoom(by: 1.6, around: CGPoint(x: 82, y: 77))
+        let zoomed = canvas.viewport
+        studio.showAnalysis(true)
+        studio.newTab()
+        let third = studio.activeTabID
+        require(studio.tiles.isEmpty && studio.family == pattern.family && studio.lastBoard == nil &&
+                !studio.analysisEnabled && studio.selection == nil && !studio.canUndo &&
+                studio.tabItems.map(\.title) == ["Rosette", "Cartwheel", "Untitled"], "New blank tab in same family")
+        studio.start(.rosette)
+        studio.remove(0)
         studio.undo()
-        require(studio.tiles == state.tiles && studio.lastBoard == file.resolvingSymlinksInPath(),
-                "Undo restores previous board and highlight")
+        let other = studio.document
+        key("\t", code: 48, flags: .control)
+        require(studio.activeTabID == original && studio.document == state && studio.lastBoard == file.resolvingSymlinksInPath(),
+                "Control-Tab wraps and restores the file and folder highlight")
+        key("\t", code: 48, flags: [.control, .shift])
+        require(studio.activeTabID == third && studio.document == other && studio.canRedo, "Control-Shift-Tab wraps back")
+        studio.redo()
+        require(studio.tiles.count + 1 == other.tiles.count, "Redo stays with the edited board")
+        try studio.readBoard(nested)
+        require(studio.activeTabID == second && studio.tabItems.count == 3 && studio.document == pattern &&
+                studio.analysisEnabled && studio.brush == .thin && studio.turn == turn && studio.selection == 2 &&
+                canvas.viewport == zoomed && canvas.preview == nil && window.firstResponder === canvas,
+                "Same-family tab restores zoom, pan, brush, selection, analysis and keyboard focus")
+        studio.showAnalysis(false)
+        do {
+            try studio.saveBoard(file)
+            require(false, "Saving over a different open tab should fail")
+        } catch {
+            let unchanged = try Workspace.read(Data(contentsOf: file))
+            require(unchanged == state, "Save As protects files in other tabs")
+        }
+        snapshot("tabs")
+        func label(_ id: UUID, in parent: NSView) -> WorkspaceTabHitView? {
+            if let v = parent as? WorkspaceTabHitView, v.tabID == id { return v }
+            for child in parent.subviews {
+                if let v = label(id, in: child) { return v }
+            }
+            return nil
+        }
+        func tabEvent(_ type: NSEvent.EventType, _ label: NSView) -> NSEvent {
+            let center = CGPoint(x: label.bounds.midX, y: label.bounds.midY)
+            return event(type, canvas.convert(center, from: label))
+        }
+        guard let source = label(original, in: view), let target = label(third, in: view) else {
+            require(false, "Mounted tab labels")
+            return
+        }
+        let hit = tabEvent(.leftMouseDown, source).locationInWindow
+        require(view.hitTest(view.superview?.convert(hit, from: nil) ?? hit) === source, "Tab label receives mouse hits")
+        let dragTo = tabEvent(.leftMouseDragged, target)
+        let release = tabEvent(.leftMouseUp, target)
+        source.mouseDown(with: tabEvent(.leftMouseDown, source))
+        source.mouseDragged(with: dragTo)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        require(studio.tabItems.map(\.id) == [original, second, third], "Drag preview leaves tab order unchanged")
+        source.mouseUp(with: release)
+        require(studio.tabItems.map(\.id) == [second, third, original] && studio.activeTabID == second &&
+                studio.document == pattern, "Dragging across two tabs preserves the active workspace")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        target.mouseDown(with: tabEvent(.leftMouseDown, target))
+        target.mouseUp(with: tabEvent(.leftMouseUp, target))
+        require(studio.activeTabID == third, "Click a reordered tab")
+        key("\t", code: 48, flags: .control)
+        require(studio.activeTabID == original, "Cycle follows the new tab order")
+        func duplicateFromMenu(_ id: UUID) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            guard let title = label(id, in: view),
+                  let menu = title.menu(for: tabEvent(.rightMouseDown, title)),
+                  let item = menu.item(withTitle: "Duplicate Tab") else {
+                require(false, "Duplicate Tab in the right-click menu")
+                return
+            }
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        duplicateFromMenu(second)
+        let branch = studio.activeTabID
+        require(studio.tabItems.map(\.id) == [second, branch, third, original] &&
+                studio.tabItems[1].title == "Cartwheel copy" && studio.lastBoard == nil &&
+                studio.tabItems[1].isDirty && studio.document == pattern && canvas.viewport == zoomed &&
+                studio.selection == 2 && !studio.canUndo && !studio.canRedo,
+                "Right-click an inactive tab to duplicate its workspace and view beside it")
+        studio.remove(0)
+        studio.undo()
+        require(studio.document == pattern && !studio.canUndo, "Undo in a copy stops at the branch point")
+        studio.redo()
+        let separate = root.appendingPathComponent("Alternative.json")
+        try studio.saveBoard(separate)
+        let diskOriginal = try Workspace.read(Data(contentsOf: nested))
+        let diskBranch = try Workspace.read(Data(contentsOf: separate))
+        studio.selectTab(second)
+        require(studio.document == pattern && diskOriginal == pattern && !studio.canUndo &&
+                diskBranch.tiles == Array(pattern.tiles.dropFirst()) && studio.lastBoard == nested.resolvingSymlinksInPath(),
+                "Editing and saving the duplicate leaves the original tab and file intact")
+        studio.selectTab(original)
+        studio.closeTab(branch)
+        studio.closeTab(second)
+        require(studio.activeTabID == original && studio.tabItems.count == 2, "Close an inactive tab")
+        studio.closeTab(original)
+        require(studio.activeTabID == third && studio.canUndo, "Closing the active tab selects its neighbor")
+        let bad = root.appendingPathComponent("Malformed.json")
+        try Data("{}".utf8).write(to: bad)
+        do {
+            try studio.readBoard(bad)
+            require(false, "Invalid file should fail")
+        } catch {
+            require(studio.activeTabID == third && studio.tabItems.count == 1, "Invalid file leaves tabs intact")
+        }
+
+        for _ in 1...12 { studio.newTab() }
+        let lastTab = studio.activeTabID
+        func tabVisible(_ id: UUID) -> Bool {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            guard let title = label(id, in: view) else { return false }
+            return title.visibleRect.width >= title.bounds.width - 2 && title.bounds.width > 30
+        }
+        require(tabVisible(lastTab), "Overflow reveals the new tab")
+        let forward = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+        require(canvas.performKeyEquivalent(with: forward) && studio.activeTabID == third && tabVisible(third),
+                "Keyboard cycling reveals the first tab after wrapping")
+        studio.newTab()
+        let sheetTab = studio.activeTabID
+        studio.holesVisible = true
+        studio.cycleTab(-1)
+        studio.newTab()
+        studio.holesVisible = false
+        require(studio.activeTabID == sheetTab && studio.tabCount == 14, "Sheets keep their workspace while computing")
+        for item in studio.tabItems.dropFirst() { studio.closeTab(item.id) }
+        require(studio.tabCount == 1 && studio.activeTabID == third, "Closing overflow tabs returns to the remaining board")
+
+        studio.remove(0)
+        studio.selection = 1
+        canvas.zoom(by: 1.3)
+        let live = studio.document, liveView = canvas.viewport
+        duplicateFromMenu(third)
+        let firstCopy = studio.activeTabID
+        require(studio.document == live && canvas.viewport == liveView && studio.selection == 1 &&
+                !studio.canUndo && !studio.canRedo, "Duplicate the active tab with live unsaved edits and zoom")
+        studio.remove(1)
+        studio.selectTab(third)
+        require(studio.document == live && studio.canUndo, "Source edits and undo survive branching")
+        duplicateFromMenu(third)
+        require(studio.tabItems.map(\.title) == ["Untitled", "Untitled copy 2", "Untitled copy"] &&
+                studio.tabItems.last?.id == firstCopy, "Repeated duplicates have independent names and positions")
+
+        // Use a disposable defaults domain so a test never reads or alters real session data.
+        let suite = "Penrose.Tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = try JSONEncoder().encode(state)
+        defaults.set(previous, forKey: "Penrose.table.v3")
+        let saved = Studio(restore: false, tabDefaults: defaults)
+        let old = saved.activeTabID
+        require(saved.document == state && saved.tabItems[0].isDirty, "Import and protect the older autosave")
+        saved.newTab()
+        saved.switchTo(.boyleC4)
+        saved.showPatterns(red: false, blue: true)
+        let changed = saved.document
+        let newer = saved.activeTabID
+        try saved.readBoard(nested)
+        saved.moveTab(newer, to: 0)
+        saved.selectTab(newer)
+        let restored = Studio(restore: false, tabDefaults: defaults)
+        require(restored.activeTabID == newer && restored.document == changed && restored.tabItems == saved.tabItems &&
+                defaults.data(forKey: "Penrose.table.v3") == previous, "Restore order, selected tab, dirty edits and line settings")
+        restored.closeTab(restored.tabItems[2].id)
+        let final = Studio(restore: false, tabDefaults: defaults)
+        require(final.tabItems.map(\.id) == [newer, old], "Closed tabs stay closed after relaunch")
+        final.selectTab(old)
+        require(final.document == state, "Older session preserved in its own tab")
+
+        try final.readBoard(nested)
+        let diskID = final.activeTabID
+        try previous.write(to: nested)
+        let refreshed = Studio(restore: false, tabDefaults: defaults)
+        require(refreshed.activeTabID == diskID && refreshed.document == state &&
+                !refreshed.tabItems[2].isDirty, "Clean tabs reopen the current saved file")
+        refreshed.start(nil)
+        try JSONEncoder().encode(pattern).write(to: nested)
+        let edited = Studio(restore: false, tabDefaults: defaults)
+        require(edited.tiles.isEmpty && edited.tabItems[2].isDirty, "Local edits survive external changes")
+        edited.revertToSaved()
+        require(edited.document == pattern && !edited.tabItems[2].isDirty, "Explicit reload after external changes")
+        try files.moveItem(at: nested, to: root.appendingPathComponent("Moved.json"))
+        let recovered = Studio(restore: false, tabDefaults: defaults)
+        require(recovered.document == pattern && recovered.tabItems[2].isDirty, "Recover a moved file as an unsaved tab")
+        recovered.duplicateTab(newer)
+        let reopened = Studio(restore: false, tabDefaults: defaults)
+        require(reopened.activeTabID == recovered.activeTabID && reopened.activeTabID != newer &&
+                reopened.tabItems == recovered.tabItems && reopened.lastBoard == nil &&
+                reopened.document == changed && reopened.tabItems[1].isDirty,
+                "Restore an unsaved duplicate with its own ID and Boyle line settings")
+        let blank = Studio(restore: false)
+        let only = blank.activeTabID
+        blank.closeTab(only)
+        require(blank.tabCount == 1 && blank.activeTabID != only && blank.tiles.isEmpty, "Closing the last tab leaves a blank board")
     } catch { require(false, "Library error \(error)") }
     var invalid = state
     invalid.rhombs = [Tile(.thin), Tile(.thin)]

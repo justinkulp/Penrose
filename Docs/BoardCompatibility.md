@@ -10,6 +10,12 @@ The board keys, file versions and lattice coordinates are unchanged. Older C4/F4
 
 The original 8-fold square uses the existing turn field for all eight orientations. Older readers can reduce these to the same two physical footprints, losing the extra orientation on re-save. On opening an old isolated 45° square, its A1 pattern may change because it now rotates with the square. Connected components still fit a single A1 phase.
 
+## Penrose 0.9.1
+
+Each tab saves a workspace in the existing JSON format. The tab order, file paths and per-tab history stay out of the file. Duplicating a tab copies all its current boards and settings to a new unsaved workspace.
+
+The local session imports the previous autosave once and leaves the original intact. On relaunch, clean file tabs reload from disk. Unsaved changes take priority. If a file is missing or unreadable, the last local copy opens with an unsaved indicator.
+
 ## Proposal for review
 
 Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.

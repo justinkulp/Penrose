@@ -11,3 +11,6 @@ dist/
 *.pem
 *.p12
 .env
+
+# Local workspaces and research boards
+/Boards/
