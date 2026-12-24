@@ -8,7 +8,7 @@ struct CanvasHost: NSViewRepresentable {
     func updateNSView(_ view: TableView, context: Context) { view.needsDisplay = true }
 }
 
-@MainActor final class TableView: NSView {
+@MainActor final class TableView: NSView, NSMenuItemValidation {
     private let studio: Studio
     private(set) var scale: CGFloat = 100
     private var focus: CGPoint = .zero
@@ -30,9 +30,14 @@ struct CanvasHost: NSViewRepresentable {
     private var moving: Move?
     private var hoverIndex: Int?
     private(set) var preview: Preview?
+    private let clipboard: NSPasteboard
+    private var stamp: PatchStamp?
+    var isPasting: Bool { stamp != nil }
+    private(set) var stampPreview: PatchStamp.Placement?
+    private var stampGrid: AmmannGrid?
     private var verdict: Verdict = .legal
-    private var previewLines: (tile: Tile, index: Int?, board: [[AmmannGrid.Segment]], ghost: [AmmannGrid.Segment])?
-    private var liftedLines: [[AmmannGrid.Segment]]?
+    private var previewLines: (tile: Tile, index: Int?, board: [AmmannGrid.Decoration], ghost: AmmannGrid.Decoration)?
+    private var liftedLines: [AmmannGrid.Decoration]?
 
     private struct Move {
         var index: Int
@@ -45,6 +50,7 @@ struct CanvasHost: NSViewRepresentable {
 
     init(_ studio: Studio) {
         self.studio = studio
+        clipboard = CommandLine.arguments.contains("--check-ui") ? .withUniqueName() : .general
         rhombIndex = RhombIndex(studio.tiles)
         super.init(frame: .zero)
         studio.canvas = self
@@ -166,6 +172,7 @@ struct CanvasHost: NSViewRepresentable {
         updateScrollbars()
         preview = nil
         hoverIndex = nil
+        if isPasting, let pointer { hover(pointer) }
         needsDisplay = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -181,6 +188,7 @@ struct CanvasHost: NSViewRepresentable {
         updateScrollbars()
         hoverIndex = nil
         preview = nil
+        if isPasting, let pointer { hover(pointer) }
         needsDisplay = true
     }
 
@@ -195,6 +203,9 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     func resetInput() {
+        stamp = nil
+        stampPreview = nil
+        stampGrid = nil
         preview = nil
         press = nil
         pointer = nil
@@ -229,6 +240,8 @@ struct CanvasHost: NSViewRepresentable {
     private func hover(_ at: CGPoint, preserve: Bool = false) {
         let previous = preview
         pointer = at
+        stampPreview = nil
+        stampGrid = nil
         preview = nil
         hoverIndex = nil
         let p = world(at)
@@ -240,6 +253,23 @@ struct CanvasHost: NSViewRepresentable {
         }
         if panning || space || studio.tool == .pan {
             status("Drag to pan  ·  Pinch or scroll to zoom")
+            return
+        }
+        if let stamp {
+            let drop = stamp.placement(at: p, scale: scale, free: holdingOption)
+            stampPreview = drop
+            verdict = drop.verdict
+            if !allowed {
+                let reason = verdict == .blocked ? "Overlap or partial edge" : "Incompatible in Strict mode"
+                status(reason + "  ·  Q/E to rotate  ·  Esc to cancel", error: true)
+            } else {
+                let label = drop.tiles.count == 1 ? drop.tiles[0].poseTitle : "\(drop.tiles.count) tiles"
+                let detail = verdict == .mismatch ? "Local mismatch" : label
+                status(detail + "  ·  Q/E to rotate  ·  Click to paste  ·  Esc to cancel", error: verdict == .mismatch)
+                if drop.snapped && studio.document.needsProjection {
+                    stampGrid = AmmannGrid(studio.tiles + drop.tiles)
+                }
+            }
             return
         }
         let center = p + (moving?.offset ?? .zero)
@@ -259,7 +289,7 @@ struct CanvasHost: NSViewRepresentable {
             let edges = scale < 3 ? table.boundary : local.boundary
             if let hit, !edges.contains(where: { $0.distance(to: p) * scale < 3 }) {
                 hoverIndex = hit
-                status("Drag to move  ·  Click to select  ·  Right-click to inspect")
+                status("Drag to move  ·  Shift-click to select more  ·  ⌘C to copy")
                 return
             }
         }
@@ -294,19 +324,20 @@ struct CanvasHost: NSViewRepresentable {
         if previewLines?.tile == tile && previewLines?.index == index { return }
         var patch = studio.tiles
         if let index { patch[index] = tile } else { patch.append(tile) }
-        var pieces = AmmannGrid(patch).segments
+        var pieces = AmmannGrid(patch).decorations
         let ghost = pieces.remove(at: index ?? (pieces.count - 1))
         previewLines = (tile, index, pieces, ghost)
     }
 
-    private func visibleGrid() -> [[AmmannGrid.Segment]]? {
-        guard studio.document.bars && studio.document.refined else { return nil }
+    private func visibleGrid() -> [AmmannGrid.Decoration]? {
+        guard studio.document.needsProjection else { return nil }
+        if let stampGrid { return Array(stampGrid.decorations.prefix(studio.tiles.count)) }
         if let proposal = preview, proposal.edge != nil, let tile = proposal.tile, allowed {
             fitPreview(tile)
             if let lines = previewLines, !lines.ghost.isEmpty { return lines.board }
         }
-        guard let moving else { return studio.displayedGrid?.segments }
-        if liftedLines == nil { liftedLines = AmmannGrid(moving.rest).segments }
+        guard let moving else { return studio.fittedGrid?.decorations }
+        if liftedLines == nil { liftedLines = AmmannGrid(moving.rest).decorations }
         return liftedLines
     }
 
@@ -334,7 +365,7 @@ struct CanvasHost: NSViewRepresentable {
         } else if verdict == .mismatch {
             status(allowed ? "Local mismatch  ·  Click to place  ·  \(cycleKeys)" : "Incompatible in Strict mode", error: true)
         } else if proposal.edge != nil {
-            if studio.document.bars && studio.document.refined {
+            if studio.document.needsProjection {
                 fitPreview(tile)
                 if previewLines?.ghost.isEmpty == true {
                     status("Local fit  ·  No common Ammann grid", error: true)
@@ -392,9 +423,18 @@ struct CanvasHost: NSViewRepresentable {
 
     @discardableResult
     func rotateActive(_ step: Int) -> Bool {
+        if isPasting {
+            stamp?.rotate(step)
+            refreshBrush()
+            return true
+        }
         if let move = moving {
             moving?.turn = (move.turn + step + studio.family.order) % studio.family.order
             refreshBrush()
+            return true
+        }
+        if studio.selectedIndices.count > 1 {
+            status("⌘C then ⌘V to rotate a copy of the selection")
             return true
         }
         if studio.transformSelection("rotate", { $0.spun(step) }) { return true }
@@ -414,6 +454,8 @@ struct CanvasHost: NSViewRepresentable {
         if press == nil {
             pointer = nil
             hoverIndex = nil
+            stampPreview = nil
+            stampGrid = nil
             preview = nil
             status()
             needsDisplay = true
@@ -428,7 +470,13 @@ struct CanvasHost: NSViewRepresentable {
         hover(p, preserve: true)
         press = p
         panning = space || studio.tool == .pan
-        if !panning { lifted = hoverIndex }
+        if !panning {
+            lifted = hoverIndex
+            if event.modifierFlags.contains(.shift), studio.tool == .place, !isPasting {
+                lifted = index(at: world(p))
+                preview = nil
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -467,12 +515,33 @@ struct CanvasHost: NSViewRepresentable {
             status()
             return
         }
+        if isPasting {
+            hover(p)
+            guard let drop = stampPreview, allowed else { return }
+            let first = studio.tiles.count
+            var additions = drop.tiles
+            if first == 0 {
+                // Rebase the entire batch together, just like the first free tile.
+                let anchor = additions[0].origin
+                focus = focus - anchor.point.applying(turn)
+                automaticFit = false
+                additions = additions.map { $0.translated(by: .zero - anchor) }
+            }
+            studio.edit(studio.tiles + additions)
+            studio.selectedIndices = IndexSet(integersIn: first..<(first + additions.count))
+            return
+        }
         if studio.tool == .erase {
             if let i = lifted, i == index(at: world(p)) { studio.remove(i) }
             return
         }
         if moving == nil, let i = lifted {
-            studio.selection = i == studio.selection ? nil : i
+            if event.modifierFlags.contains(.shift) {
+                if studio.selectedIndices.contains(i) { studio.selectedIndices.remove(i) }
+                else { studio.selectedIndices.insert(i) }
+            } else {
+                studio.selection = i == studio.selection ? nil : i
+            }
             preview = nil
             status()
             return
@@ -584,6 +653,59 @@ struct CanvasHost: NSViewRepresentable {
         if let pointer { hover(pointer) }
     }
 
+    // Use the standard Edit menu actions, scoped to the first responder.
+    @objc func copy(_ sender: Any?) {
+        guard !studio.selectedIndices.isEmpty else { return }
+        let tiles = studio.selectedIndices.map { studio.tiles[$0] }
+        guard let data = try? JSONEncoder().encode(tiles) else { return }
+        clipboard.clearContents()
+        guard clipboard.setData(data, forType: PatchStamp.type) else {
+            status("Couldn’t copy the selection", error: true)
+            return
+        }
+        let label = tiles.count == 1 ? tiles[0].poseTitle : "\(tiles.count) tiles"
+        status("Copied \(label)  ·  ⌘V to paste")
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard let data = clipboard.data(forType: PatchStamp.type),
+              let tiles = try? JSONDecoder().decode([Tile].self, from: data),
+              let stamp = PatchStamp(tiles, family: studio.family, board: studio.tiles, patch: studio.patch) else {
+            status("Copy tiles from the same tile family first", error: true)
+            return
+        }
+        let cursor = pointer ?? midpoint
+        studio.use(.place)
+        self.stamp = stamp
+        hover(cursor)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        studio.use(.place)
+        studio.selectedIndices = IndexSet(integersIn: studio.tiles.indices)
+        needsDisplay = true
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)): return !studio.selectedIndices.isEmpty
+        case #selector(paste(_:)): return clipboard.availableType(from: [PatchStamp.type]) != nil
+        case #selector(selectAll(_:)): return !studio.tiles.isEmpty
+        default: return true
+        }
+    }
+
+    private func editShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c": copy(nil)
+        case "v": paste(nil)
+        case "a": selectAll(nil)
+        default: return false
+        }
+        return true
+    }
+
     private func cycleWorkspaceTab(with event: NSEvent) -> Bool {
         guard event.keyCode == 48 else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
@@ -593,20 +715,22 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        cycleWorkspaceTab(with: event) || super.performKeyEquivalent(with: event)
+        cycleWorkspaceTab(with: event) || (window?.firstResponder === self && editShortcut(event)) || super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if cycleWorkspaceTab(with: event) { return }
+        if cycleWorkspaceTab(with: event) || editShortcut(event) { return }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         let step = event.modifierFlags.contains(.shift) ? -1 : 1
         switch event.keyCode {
         case 49:
             space = true
+            stampPreview = nil
+            stampGrid = nil
             preview = nil
             needsDisplay = true
         case 48 where !event.modifierFlags.contains(.control): cycle(step)
-        case 51, 117: studio.remove(studio.selection)
+        case 51, 117: studio.removeSelection()
         case 53:
             resetInput()
             studio.use(.place)
@@ -619,8 +743,8 @@ struct CanvasHost: NSViewRepresentable {
                 if index > 0 && index <= studio.family.kinds.count { studio.choose(studio.family.kinds[index - 1]) }
             case "r": studio.rotate(step)
             case "p": studio.use(.place)
-            case "q" where studio.preferences.qeRotation: studio.rotate(1)
-            case "e" where studio.preferences.qeRotation: studio.rotate(-1)
+            case "q" where isPasting || studio.preferences.qeRotation: studio.rotate(1)
+            case "e" where isPasting || studio.preferences.qeRotation: studio.rotate(-1)
             case "x" where studio.preferences.qeRotation: studio.use(.erase)
             case "e": studio.use(.erase)
             case "h": studio.use(.pan)
@@ -640,21 +764,32 @@ struct CanvasHost: NSViewRepresentable {
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 {
             space = false
-            status()
+            if isPasting, let pointer { hover(pointer) } else { status() }
         } else { super.keyUp(with: event) }
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        let i = index(at: world(location(event)))
+        let point = location(event)
+        let i = index(at: world(point))
         resetInput()
-        studio.selection = i
+        pointer = point
+        if let i, !studio.selectedIndices.contains(i) { studio.selection = i }
         let menu = NSMenu()
         func item(_ title: String, _ action: Selector, key: String, shift: Bool = false) {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             entry.keyEquivalentModifierMask = shift ? .shift : []
             entry.target = self
         }
-        if let i {
+        if !studio.selectedIndices.isEmpty {
+            item(studio.selectedIndices.count > 1 ? "Copy Tiles" : "Copy Tile", #selector(copy(_:)), key: "c")
+            menu.items.last?.keyEquivalentModifierMask = .command
+        }
+        item("Paste", #selector(paste(_:)), key: "v")
+        menu.items.last?.keyEquivalentModifierMask = .command
+        menu.addItem(.separator())
+        if i != nil, studio.selectedIndices.count > 1 {
+            item("Remove Selected Tiles", #selector(removeTile), key: "\u{8}")
+        } else if let i {
             let qe = studio.preferences.qeRotation
             item("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect), key: "i")
             menu.addItem(.separator())
@@ -671,7 +806,7 @@ struct CanvasHost: NSViewRepresentable {
     @objc private func left() { rotateActive(1) }
     @objc private func right() { rotateActive(-1) }
     @objc private func flipTile() { studio.flip() }
-    @objc private func removeTile() { studio.remove(studio.selection) }
+    @objc private func removeTile() { studio.removeSelection() }
     @objc private func inspect() { studio.inspection = studio.selected }
     @objc private func fitAll() { fit() }
 
@@ -740,7 +875,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     #endif
 
-    private func drawBoard(in context: CGContext, anchor: CGPoint, lines: [[AmmannGrid.Segment]]?) {
+    private func drawBoard(in context: CGContext, anchor: CGPoint, lines: [AmmannGrid.Decoration]?) {
         let flags = studio.document, prefs = studio.preferences
         // AppKit can report an identity CTM on a Retina display. Use the
         // full device transform, including the backing scale. Align both
@@ -787,6 +922,7 @@ struct CanvasHost: NSViewRepresentable {
                          redBars: key.red, blueBars: key.blue, cheer: key.cheer && (!large || scale * density >= 16))
         }
         // Bypass the bitmap during continuous pan, zoom and resize.
+        if stampGrid != nil { paint(context); return }
         guard key == lastFrame else {
             lastFrame = key
             boardImage = nil
@@ -942,12 +1078,27 @@ struct CanvasHost: NSViewRepresentable {
             }
             analysis.blockedEdges.forEach { badge($0, true) }
         }
-        if let tile = studio.selected {
+        for i in studio.selectedIndices where studio.tiles.indices.contains(i) {
+            let tile = studio.tiles[i]
             outline(tile, color: .white, width: 5)
             outline(tile, color: good, width: 3)
         }
         if studio.tool == .erase, let i = hoverIndex, studio.tiles.indices.contains(i) {
             outline(studio.tiles[i], color: red, width: 4)
+        }
+        if let drop = stampPreview {
+            c.saveGState()
+            c.setAlpha(allowed ? 0.56 : 0.26)
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            let grid = stampGrid.map { Array($0.decorations.suffix(drop.tiles.count)) }
+            TileArt.draw(drop.tiles, in: c, scale: scale, marks: flags.marks, bars: flags.bars,
+                         style: studio.preferences.style, refined: flags.refined, grid: grid,
+                         redBars: flags.redBars, blueBars: flags.blueBars, cheer: studio.preferences.cheerEnabled)
+            c.endTransparencyLayer()
+            c.restoreGState()
+            c.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])
+            for tile in drop.tiles { outline(tile, color: verdict == .legal ? good : red, width: 1.8) }
+            c.setLineDash(phase: 0, lengths: [])
         }
         if let proposal = preview {
             if let tile = proposal.tile {
@@ -957,7 +1108,8 @@ struct CanvasHost: NSViewRepresentable {
                 let pad = max(0.2, 4 / scale)
                 c.clip(to: tile.path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad))
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                let ghost = lines != nil && proposal.edge != nil ? [allowed ? (previewLines?.ghost ?? []) : []] : nil
+                let ghost: [AmmannGrid.Decoration]? = lines != nil && proposal.edge != nil
+                    ? (allowed ? previewLines.map { [$0.ghost] } : []) : nil
                 TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars,
                              style: studio.preferences.style, refined: flags.refined, grid: ghost,
                              redBars: flags.redBars, blueBars: flags.blueBars, cheer: studio.preferences.cheerEnabled)

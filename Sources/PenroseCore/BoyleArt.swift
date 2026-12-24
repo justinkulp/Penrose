@@ -114,12 +114,10 @@ private enum BoyleArt {
             red = [[e],[-e],[-e],[e],[e],[-e]]
             let top = tile.kind == .f4TriangleB ? [d-2*f,f] : [f]
             blue = [top,[-d],[-f],[vertical],[f],[d]]
-        case .f4Dodecagon, .f4DodecagonB:
+        case .f4Dodecagon:
             red = [[a],[-a],[a],[-a],[a],[-a]]
-            // Both handed arrangements occur around identical red stars
-            // in the F4 patch. Their fourth blue line lies on opposite sides.
-            let offset = tile.kind == .f4Dodecagon ? d : -d
-            blue = [[-d],[d],[-d],[offset],[d],[-d]]
+            // Reflection in the local y-axis moves only the vertical blue bar.
+            blue = [[-d],[d],[-d],[-vertical],[d],[-d]]
         case .f4Hexagon:
             // The six-corner piece is referenced to its top parent
             // vertex. Its first counterclockwise side runs down and left.

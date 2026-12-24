@@ -31,6 +31,8 @@ final class GeometryTests {
         suite.holeChecks()
         suite.decapodChecks()
         try suite.transformations()
+        try suite.conversionChecks()
+        try suite.originalArrowChecks()
         try suite.cartwheelFillings()
         try suite.otherChecks()
         try suite.ammannChecks()

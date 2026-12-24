@@ -19,7 +19,7 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
     case thick, thin, kite, dart
     case octSquare, octRhomb, dodecSquare, dodecRhomb, hexagon, triSquare, triangle
     case c4Square, c4Rhomb, c4Octagon
-    case f4Square, f4TriangleA, f4TriangleB, f4Hexagon, f4Dodecagon, f4DodecagonB
+    case f4Square, f4TriangleA, f4TriangleB, f4Hexagon, f4Dodecagon
 
     public var family: Family {
         switch self {
@@ -29,14 +29,14 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
         case .dodecSquare, .dodecRhomb, .hexagon: return .socolar
         case .triSquare, .triangle: return .squareTriangle
         case .c4Square, .c4Rhomb, .c4Octagon: return .boyleC4
-        case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon, .f4DodecagonB: return .boyleF4
+        case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon: return .boyleF4
         }
     }
 
     /// These reflected motifs cannot be obtained just by rotating the same piece.
     public var canMirror: Bool {
         switch self {
-        case .c4Rhomb, .f4TriangleA, .f4TriangleB, .f4Square, .f4Hexagon: return true
+        case .c4Rhomb, .f4TriangleA, .f4TriangleB, .f4Square, .f4Hexagon, .f4Dodecagon: return true
         default: return false
         }
     }
@@ -46,18 +46,21 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
         switch self {
         case .thick, .thin, .kite, .dart: return 10
         case .hexagon: return 2
-        case .dodecSquare, .triSquare: return 3
+        case .triSquare: return 3
         case .octRhomb, .triangle: return 4
         case .dodecRhomb: return 6
         case .octSquare, .c4Square, .c4Rhomb, .c4Octagon: return 8
-        case .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon, .f4DodecagonB: return 12
+        case .dodecSquare, .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon: return 12
         }
     }
 
-    /// The original Ammann–Beenker square has eight A1 poses, but
-    /// vertex-star matching and the projection see only its footprint.
-    var matchingOrientationCount: Int {
-        self == .octSquare ? 2 : orientationCount
+    /// A1 squares turn with their bars. Star matching, snapping and
+    /// projection identify the four starting corners of each footprint.
+    public var matchingOrientationCount: Int {
+        switch self {
+        case .octSquare, .dodecSquare: return family.order / 4
+        default: return orientationCount
+        }
     }
 
     /// Counterclockwise steps (direction, tag). The double arrows on each
@@ -77,7 +80,7 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
         case .triangle: return [(0,0), (4,0), (8,0)]
         case .f4TriangleA, .f4TriangleB: return [(6,0), (10,0), (2,0)]
         case .f4Hexagon: return [(0,0), (1,0), (4,0), (5,0), (8,0), (9,0)]
-        case .c4Octagon, .f4Dodecagon, .f4DodecagonB: return []
+        case .c4Octagon, .f4Dodecagon: return []
         }
     }
 }
@@ -146,8 +149,9 @@ public struct Tile: Hashable, Codable, Sendable {
     /// Relabel the same polygon for operations that ignore the square’s
     /// A1 orientation. Keep the actual pose in saves, undo and previews.
     public var matchingPose: Tile {
-        guard kind == .octSquare, turn >= 2 else { return self }
-        return Tile(kind, at: vertices[4 - turn / 2], turn: turn % 2)
+        let period = kind.matchingOrientationCount
+        guard turn >= period else { return self }
+        return Tile(kind, at: vertices[4 - turn / period], turn: turn % period)
     }
 
     /// Parent faces have unit sides. A vertex tile has no parent face,
@@ -183,24 +187,35 @@ public struct Tile: Hashable, Codable, Sendable {
 
     private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored }
 
+    // Format 3 stores the two hands of the F4 vertex as separate names.
+    // Retain that spelling so older readers also restore the correct face.
+    private static let flippedVertex = "f4DodecagonB"
+
     public func encode(to encoder: Encoder) throws {
         var output = encoder.container(keyedBy: CodingKeys.self)
-        try output.encode(kind, forKey: .kind)
+        let flipped = kind == .f4Dodecagon && mirrored
+        try output.encode(flipped ? Self.flippedVertex : kind.rawValue, forKey: .kind)
         try output.encode(origin, forKey: .origin)
         try output.encode(turn, forKey: .turn)
-        if mirrored { try output.encode(true, forKey: .mirrored) }
+        if mirrored && !flipped { try output.encode(true, forKey: .mirrored) }
     }
 
     public init(from decoder: Decoder) throws {
         let input = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try input.decode(Kind.self, forKey: .kind)
+        let name = try input.decode(String.self, forKey: .kind)
+        let flipped = name == Self.flippedVertex
+        guard let kind = flipped ? Kind.f4Dodecagon : Kind(rawValue: name) else {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: input,
+                debugDescription: "Unknown tile kind \(name)")
+        }
         let origin = try input.decode(Vertex.self, forKey: .origin)
         guard origin.order == kind.family.order else {
             throw DecodingError.dataCorruptedError(forKey: .origin, in: input,
                 debugDescription: "Tile and origin use different lattices")
         }
+        let mirrored = try input.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
         self.init(kind, at: origin, turn: try input.decode(Int.self, forKey: .turn),
-                  mirrored: try input.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false)
+                  mirrored: flipped || mirrored)
     }
 }
 

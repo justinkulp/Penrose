@@ -8,7 +8,7 @@ extension GeometryTests {
         let inventory: [Kind: (edges: Int, red: Int, blue: Int)] = [
             .c4Square: (12, 8, 8), .c4Rhomb: (12, 8, 8), .c4Octagon: (8, 4, 4),
             .f4Square: (16, 10, 14), .f4TriangleA: (9, 6, 6), .f4TriangleB: (9, 6, 7),
-            .f4Hexagon: (30, 18, 24), .f4Dodecagon: (12, 6, 6), .f4DodecagonB: (12, 6, 6)
+            .f4Hexagon: (30, 18, 24), .f4Dodecagon: (12, 6, 6)
         ]
         let n = family.order
         let kinds = Kind.allCases.filter { $0.family == family }
@@ -90,12 +90,13 @@ extension GeometryTests {
             expect(board.check(flipped) == .mismatch)
             expect(Patch([square, flipped]).mismatchedEdges == [square.edges[0]])
         } else {
+            try vertexReflectionChecks()
             // Top left of a downward triangle. B's extra horizontal blue
-            // bar continues only through the second dodecagon in this pose.
+            // bar continues only through the flipped vertex in this pose.
             let a = Tile(.f4TriangleA), b = Tile(.f4TriangleB)
             let corner = Vertex.unit(6, order: 12)
             let left = Tile(.f4Dodecagon, at: corner, turn: 9)
-            let right = Tile(.f4DodecagonB, at: corner, turn: 9)
+            let right = Tile(.f4Dodecagon, at: corner, turn: 9, mirrored: true)
             expect(a.vertices == b.vertices && left.vertices == right.vertices)
             expect(Patch([a]).check(left) == .legal)
             expect(Patch([b]).check(right) == .legal)
@@ -117,6 +118,49 @@ extension GeometryTests {
         for (i, tile) in sample.enumerated() {
             expect(Patch(Array(sample.prefix(i))).check(tile) == .legal,
                    test: "Sample \(family), piece \(i) must fit without overlap")
+        }
+    }
+
+    private func vertexReflectionChecks() throws {
+        let center = Vertex(2, -1, 4, -2, order: 12)
+        for turn in 0..<12 {
+            let front = Tile(.f4Dodecagon, at: center, turn: turn)
+            let back = Tile(.f4Dodecagon, at: center, turn: turn, mirrored: true)
+            expect(front.edges == back.edges && front != back)
+
+            // Reflect physical points across the turned tile's vertical
+            // axis, independently of edge indexing and offset tables.
+            let angle = CGFloat(turn) * .pi / 6
+            let nx = cos(angle), ny = sin(angle)
+            func reflected(_ p: CGPoint, _ q: CGPoint) -> Bool {
+                let d = (p.x - center.point.x) * nx + (p.y - center.point.y) * ny
+                return hypot(p.x - 2*d*nx - q.x, p.y - 2*d*ny - q.y) < 1e-8
+            }
+            let marks = zip(back.edges, back.boyleArrows)
+            for (edge, arrow) in zip(front.edges, front.boyleArrows) {
+                expect(marks.contains { other, mark in
+                    mark.ink == arrow.ink && mark.tag == -arrow.tag &&
+                    reflected(edge.a.point, other.b.point) && reflected(edge.b.point, other.a.point)
+                })
+            }
+            let bars = back.boyleLines
+            expect(bars.count == 12)
+            for line in front.boyleLines {
+                expect(bars.contains {
+                    line.isRed == $0.isRed &&
+                    ((reflected(line.a, $0.a) && reflected(line.b, $0.b)) ||
+                     (reflected(line.a, $0.b) && reflected(line.b, $0.a)))
+                })
+            }
+
+            let legacy = #"{"kind":"f4DodecagonB","origin":[2,-1,4,-2,12],"turn":\#(turn)}"#
+            let decoded = try JSONDecoder().decode(Tile.self, from: Data(legacy.utf8))
+            expect(decoded == back)
+            let saved = try JSONEncoder().encode(back)
+            let object = try JSONSerialization.jsonObject(with: saved) as? [String: Any]
+            expect(object?["kind"] as? String == "f4DodecagonB" && object?["mirrored"] == nil)
+            let reopened = try JSONDecoder().decode(Tile.self, from: saved)
+            expect(reopened == back)
         }
     }
 

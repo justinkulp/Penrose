@@ -1,5 +1,5 @@
 /// One mark on a cut polygon edge. A positive tag points from a to b,
-/// and the absolute value counts chevrons. These are display data only.
+/// and the absolute value counts chevrons. Conversion uses these to prune candidate poses.
 public struct BoyleArrow: Sendable {
     public enum Ink: Sendable { case black, cyan, purple, red }
     public let ink: Ink
@@ -17,8 +17,7 @@ public extension Tile {
         case .f4TriangleA: return F4Arrows.triangleA[mirrored]
         case .f4TriangleB: return F4Arrows.triangleB[mirrored]
         case .f4Hexagon: return F4Arrows.hexagon[mirrored]
-        case .f4Dodecagon: return F4Arrows.dodecagon[false]
-        case .f4DodecagonB: return F4Arrows.dodecagon[true]
+        case .f4Dodecagon: return F4Arrows.dodecagon[mirrored]
         default: return []
         }
     }
@@ -84,6 +83,7 @@ private struct F4Arrows {
         .black( 1), .cyan(), .cyan(-1), .cyan()
     ], reflectedFirst: 26)
 
+    // Reflecting in the local y-axis takes ray i to 6−i, hence edge i to 5−i.
     static let dodecagon = F4Arrows([
         .cyan(), .purple(1), .purple(), .red(), .red(-1), .cyan(),
         .cyan(-1), .cyan(), .purple(), .purple(-1), .cyan(), .cyan(1)

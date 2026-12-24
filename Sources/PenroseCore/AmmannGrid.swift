@@ -9,16 +9,24 @@ public struct AmmannGrid: Sendable {
         public let normal: Int
         public let a, b: CGPoint
     }
-    public let segments: [[Segment]]
+    /// Both drawings use the same fitted component, including in previews.
+    public struct Decoration: Sendable {
+        public fileprivate(set) var segments = [Segment]()
+        public fileprivate(set) var arrows = [OriginalArrow]()
+        public var isEmpty: Bool { segments.isEmpty && arrows.isEmpty }
+    }
+
+    public let decorations: [Decoration]
+    public var segments: [[Segment]] { decorations.map(\.segments) }
     public let unresolvedCount: Int
 
     public init(_ tiles: [Tile]) {
-        var bars = [[Segment]](repeating: [], count: tiles.count)
+        var pieces = [Decoration](repeating: Decoration(), count: tiles.count)
         var unresolved = 0
         guard let family = tiles.first?.kind.family,
               family == .octagonal || family == .socolar,
               tiles.allSatisfy({ $0.kind.family == family }) else {
-            segments = bars
+            decorations = pieces
             unresolvedCount = 0
             return
         }
@@ -53,16 +61,21 @@ public struct AmmannGrid: Sendable {
                                   residue: family == .octagonal ? 0 : (j.isMultiple(of: 2) ? fit.m : fit.n))
             }
             let offset = fit.origin.point
+            let arrowFit = ArrowFit(phase: CGPoint(x: fit.x, y: fit.y), m: fit.m, n: fit.n,
+                                    turn: group.count == 1 ? tiles[first].turn : 0,
+                                    order: family.order)
             for index in group {
                 // Take exact differences before projection, even for pieces
                 // dragged very far from the canvas origin.
-                let points = corners[index].map { ($0 - fit.origin).point }
+                let local = corners[index].map { $0 - fit.origin }
+                let points = local.map(\.point)
+                pieces[index].arrows = arrowFit.marks(local)
                 for lineFamily in families {
-                    lineFamily.appendClipped(points, origin: offset, to: &bars[index])
+                    lineFamily.appendClipped(points, origin: offset, to: &pieces[index].segments)
                 }
             }
         }
-        segments = bars
+        decorations = pieces
         unresolvedCount = unresolved
     }
 

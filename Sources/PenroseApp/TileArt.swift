@@ -8,7 +8,7 @@ extension Kind {
         case .hexagon: return 2
         case .c4Square, .f4Square: return 0
         case .c4Rhomb, .f4Hexagon: return 3
-        case .c4Octagon, .f4Dodecagon, .f4DodecagonB: return 4
+        case .c4Octagon, .f4Dodecagon: return 4
         case .f4TriangleA: return 5
         case .f4TriangleB: return 6
         default: return 1
@@ -121,7 +121,7 @@ enum TileArt {
     static func draw(_ tiles: [Tile], in context: CGContext, scale: CGFloat,
                      marks: Bool, bars: Bool, fill: Bool = true,
                      style: TileStyle = TileStyle(), refined: Bool = true,
-                     grid: [[AmmannGrid.Segment]]? = nil,
+                     grid: [AmmannGrid.Decoration]? = nil,
                      redBars: Bool = true, blueBars: Bool = true, cheer: Bool = false) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -134,21 +134,24 @@ enum TileArt {
 
     static func layers(_ tiles: [Tile], scale: CGFloat, marks: Bool, bars: Bool,
                        fill: Bool = true, style: TileStyle, defects: Patch? = nil,
-                       refined: Bool = true, grid: [[AmmannGrid.Segment]]? = nil,
+                       refined: Bool = true, grid: [AmmannGrid.Decoration]? = nil,
                        redBars: Bool = true, blueBars: Bool = true, cheer: Bool = false) -> [Layer] {
         guard scale > 0, let family = tiles.first?.kind.family else { return [] }
-        let useA1 = refined && (family == .socolar || family == .octagonal)
+        let projected = family == .socolar || family == .octagonal
+        let useA1 = refined && projected
+        let fit = projected && (marks || (bars && useA1)) ? grid ?? AmmannGrid(tiles).decorations : []
         let directions = family.order == 12 && !useA1 && !family.isBoyle
         var coverage = [Vertex: Int]()
         let fills = (0..<(family.isBoyle ? 7 : 3)).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
         let lines = lineColors.map { _ in CGMutablePath() }
         let arrows = CGMutablePath(), dots = CGMutablePath(), rings = CGMutablePath()
+        let keys = CGMutablePath()
         var arrowPaths = [BoyleArrow.Ink: CGMutablePath]()
         let radius = min(4.1 / scale, 0.052)
         let width = min(TileStyle.standardWidth / scale, 0.024)
 
-        for tile in tiles {
+        for (index, tile) in tiles.enumerated() {
             let polygon = CGMutablePath()
             polygon.addLines(between: tile.vertices.map(\.point))
             polygon.closeSubpath()
@@ -187,8 +190,15 @@ enum TileArt {
             if !family.isPenrose {
                 for (i, edge) in edges.enumerated() {
                     if marks {
-                        let d = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
-                        coverage[edge.a, default: 0] += (d - edge.direction + edge.directionOrder) % edge.directionOrder
+                        let end = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
+                        if fit.indices.contains(index), fit[index].arrows.indices.contains(i) {
+                            let symbol = fit[index].arrows[i]
+                            addArrow(edge, to: arrows, size: radius, bars: bars && useA1, tag: symbol.edgeSign)
+                            addKey(symbol, at: edge, end: end, to: keys, size: min(10 / scale, 0.12))
+                        } else {
+                            // Keep star indicators for Stampfli and unresolved components.
+                            coverage[edge.a, default: 0] += (end - edge.direction + edge.directionOrder) % edge.directionOrder
+                        }
                     }
                     if bars && directions {
                         let path = lines[edge.direction % 6]
@@ -220,9 +230,8 @@ enum TileArt {
         }
 
         if bars && useA1 {
-            let segments = grid ?? AmmannGrid(tiles).segments
-            for group in segments.prefix(tiles.count) {
-                for segment in group {
+            for group in fit.prefix(tiles.count) {
+                for segment in group.segments {
                     let path = lines[segment.normal]
                     path.move(to: segment.a)
                     path.addLine(to: segment.b)
@@ -277,6 +286,7 @@ enum TileArt {
         if !arrows.isEmpty {
             layers.append(Layer(id: "arrows", path: arrows, color: ink, stroke: width * 1.2, join: .round))
         }
+        if !keys.isEmpty { layers.append(Layer(id: "vertex-arrows", path: keys, color: ink)) }
         if !dots.isEmpty { layers.append(Layer(id: "vertices", path: dots, color: ink)) }
         if !rings.isEmpty { layers.append(Layer(id: "rings", path: rings, color: paper)) }
         if let defects {
@@ -337,13 +347,53 @@ enum TileArt {
         CGPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y))
     }
 
+    // Ammann's key (Lê, Local Rules, Fig. 2). Adjacent pieces contribute
+    // their own wedges, so a boundary shows only the surviving fragments.
+    private static let keyOutline: [CGPoint] = {
+        let h = sqrt(CGFloat(2))
+        return [CGPoint(x: -1, y: -1), CGPoint(x: 0, y: -1), CGPoint(x: 0, y: -h),
+                CGPoint(x: h, y: 0), CGPoint(x: 0, y: h), CGPoint(x: 0, y: 1), CGPoint(x: -1, y: 1)]
+    }()
+
+    private static func addKey(_ symbol: OriginalArrow, at edge: Edge, end: Int,
+                               to path: CGMutablePath, size: CGFloat) {
+        let n = edge.directionOrder
+        let angle = CGFloat(symbol.vertexDirection) * .pi / CGFloat(n)
+        let turn = CGAffineTransform(rotationAngle: angle)
+        var ring = keyOutline.map { $0.applying(turn) }
+        // Clip in vertex-relative coordinates before translating to the board.
+        for k in [edge.direction, end + n/2] {
+            let u = Vertex.unit(k, order: n).point
+            func side(_ p: CGPoint) -> CGFloat {
+                let cross = u.x*p.y - u.y*p.x
+                return abs(cross) < 1e-12 ? 0 : cross
+            }
+            guard var previous = ring.last else { return }
+            var next = [CGPoint]()
+            var a = side(previous)
+            for p in ring {
+                let b = side(p)
+                if a*b < 0 { next.append(point(previous, p, a/(a-b))) }
+                if b >= 0 { next.append(p) }
+                previous = p
+                a = b
+            }
+            ring = next
+        }
+        let center = edge.a.point
+        path.addLines(between: ring.map { center + $0 * size })
+        path.closeSubpath()
+    }
+
     private static func addArrow(_ e: Edge, to path: CGMutablePath, size r: CGFloat, bars: Bool, tag: Int? = nil) {
         let sign = tag ?? e.tag
         let tail = (sign > 0 ? e.a : e.b).point
         let head = (sign > 0 ? e.b : e.a).point
         let count = abs(sign)
-        // Move singles off the two intersecting Ammann lines at the midpoint.
-        let center = point(tail, head, bars && count == 1 ? 0.68 : 0.5)
+        // Avoid crossings at the midpoint. From the arrow's tail, the
+        // Socolar A1 grid also intersects near 0.289, 0.616 and 0.711.
+        let offset: CGFloat = e.directionOrder == 12 ? 0.40 : 0.68
+        let center = point(tail, head, bars && count == 1 ? offset : 0.5)
         let dx = (head.x - tail.x) * r, dy = (head.y - tail.y) * r
         func local(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: center.x + dx*x - dy*y, y: center.y + dy*x + dx*y)

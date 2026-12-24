@@ -131,13 +131,21 @@ struct Palette: View {
                     flag(doc.family == .boyleC4 ? "Edge arrows" : "Edge markings", flag: \.marks, key: "M")
                     lineLayers
                 } else {
-                    flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: "M")
+                    if doc.family == .octagonal {
+                        flag("Edge & vertex arrows", flag: \.marks, key: "M")
+                            .help("Fit Ammann’s edge arrows and vertex keys. Strict still checks vertex stars.")
+                    } else if doc.family == .socolar {
+                        flag("Projection arrows", flag: \.marks, key: "M")
+                            .help("Edges follow the projection. Vertex arrows point to the sink of the dual F4 triangle. Strict still checks vertex stars.")
+                    } else {
+                        flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: "M")
+                    }
                     flag(lineTitle, flag: \.bars, key: "A")
                 }
-                if let grid = studio.displayedGrid, grid.unresolvedCount > 0 {
+                if let grid = studio.fittedGrid, grid.unresolvedCount > 0 {
                     Label("No grid for \(grid.unresolvedCount) tiles", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(Color.warning)
-                        .help("This component does not fit a single projection window. Locally legal moves are still allowed.")
+                        .help("This component does not fit a single projection window. Dots show vertex stars instead. Locally legal moves are still allowed.")
                 }
             }
             Spacer(minLength: doc.family.isBoyle ? 6 : 10)
@@ -255,8 +263,7 @@ struct Palette: View {
         let active = studio.brush == kind && studio.tool == .place
         let compact = kind.family.isBoyle
         let number = String((studio.family.kinds.firstIndex(of: kind) ?? 0) + 1)
-        let vertex = kind == .f4Dodecagon || kind == .f4DodecagonB
-        let name = vertex ? "\(kind.title) (dodecagon)" : kind.title
+        let name = kind == .f4Dodecagon ? "\(kind.title) (dodecagon)" : kind.title
         return Button { studio.choose(kind) } label: {
             VStack(spacing: 3) {
                 Miniature(tiles: [Tile(kind, turn: active ? studio.turn : kind.initialTurn,
@@ -266,7 +273,7 @@ struct Palette: View {
                           cheer: kind.family == .rhombs && studio.preferences.cheerEnabled,
                           redBars: compact && studio.document.redBars,
                           blueBars: compact && studio.document.blueBars,
-                          edgeMarks: compact && studio.document.marks)
+                          edgeMarks: (compact || doc.needsProjection) && studio.document.marks)
                     .frame(height: compact ? 34 : 72)
                     .padding(.horizontal, compact ? 10 : (studio.family == .socolar ? 6 : 0))
                 Text(kind.title).font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))

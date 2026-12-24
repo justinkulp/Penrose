@@ -24,11 +24,11 @@ extension Tile {
         return p
     }
 
-    // Quantize the two square footprints once. For a quarter turn
+    // Quantize each square footprint once. For a quarter turn
     // change only the starting corner, preserving all lattice vertices.
     private static func template(_ kind: Kind, turn: Int, mirrored: Bool = false) -> Tile {
         let tile = Tile(kind, turn: turn, mirrored: mirrored)
-        guard kind == .octSquare, tile.turn >= 2 else { return tile }
+        guard tile.turn >= kind.matchingOrientationCount else { return tile }
         return tile.translated(by: .zero - tile.matchingPose.origin)
     }
 
@@ -106,12 +106,13 @@ struct Preview {
             let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }
             func candidates(_ e: Edge) -> [Tile] {
                 let fits = kinds.flatMap { patch.placements(on: e, kind: $0, strict: strict) }
-                if kind == .octSquare && turn >= 2 {
+                let period = kind.matchingOrientationCount
+                if floating.turn >= period {
                     // Attachments are unique by footprint. Preserve the chosen
                     // starting corner on that footprint, including after a drag.
                     return fits.map { tile in
-                        guard tile.kind == .octSquare, tile.turn == turn % 2 else { return tile }
-                        return Tile(.octSquare, at: tile.vertices[turn / 2], turn: turn)
+                        guard tile.kind == kind, tile.turn == floating.turn % period else { return tile }
+                        return Tile(kind, at: tile.vertices[floating.turn / period], turn: floating.turn)
                     }
                 }
                 // Keep both hands of the lifted kind. A free drop keeps its

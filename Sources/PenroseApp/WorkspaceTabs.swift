@@ -16,7 +16,7 @@ struct WorkspaceTabItem: Identifiable, Equatable, Codable {
         let brush: Kind
         let turn: Int
         let mirrored: Bool
-        let selection: Int?
+        let selection: IndexSet
         let viewport: TableView.Viewport?
         let analysis: Bool
         let inference: AmmannInference

@@ -100,7 +100,9 @@ private struct TableCommands: Commands {
                 Button(studio.selected == nil ? "Flip Brush (F)" : "Flip Selected Tile (F)", action: studio.flip)
                     .disabled(!studio.canFlip)
             }
-            Button("Remove Tile") { studio.remove(studio.selection) }.disabled(studio.selected == nil)
+            Button(studio.selectedIndices.count > 1 ? "Remove Selected Tiles" : "Remove Tile") {
+                studio.removeSelection()
+            }.disabled(studio.selectedIndices.isEmpty)
             Button("Inspect Tile…") { studio.inspection = studio.selected }.disabled(studio.selected == nil)
             if studio.family.isBoyle {
                 Divider()
@@ -354,9 +356,13 @@ struct Workbench: View {
     }
 
     private var prompt: String {
+        if studio.canvas?.isPasting == true { return "Q/E to rotate  ·  Click to paste  ·  Esc to cancel" }
+        if studio.selectedIndices.count > 1 {
+            return "\(studio.selectedIndices.count) tiles  ·  ⇧-click to adjust  ·  ⌘C to copy  ·  Delete to remove"
+        }
         if studio.selected != nil {
             let flip = studio.canFlip ? "  ·  F to flip" : ""
-            return "\(studio.preferences.rotationKeys) to rotate\(flip)  ·  Delete to remove  ·  I to inspect"
+            return "\(studio.preferences.rotationKeys) to rotate\(flip)  ·  ⌘C to copy  ·  Delete to remove  ·  I to inspect"
         }
         switch studio.tool {
         case .erase: return "Click a tile to remove it"

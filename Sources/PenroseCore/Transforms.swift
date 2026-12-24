@@ -20,6 +20,9 @@ public enum TilingTransform: Sendable {
         guard let family = tiles.first?.kind.family else {
             throw Failure("Place some tiles first.")
         }
+        if self == .convert && !family.isPenrose {
+            return try BoyleConversion.convert(tiles).tiles
+        }
         try validate(tiles, input: true)
         switch (self, family) {
         case (.convert, .rhombs):
@@ -39,7 +42,7 @@ public enum TilingTransform: Sendable {
             try validate(result)
             return result
         default:
-            throw Failure("Conversion is available between the two Penrose boards.")
+            throw Failure("Use the scaled conversion on a kite and dart patch.")
         }
     }
 

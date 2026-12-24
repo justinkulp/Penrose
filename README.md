@@ -24,8 +24,10 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 
 | Action | Control |
 | --- | --- |
-| Pick a tile | Click its picture or press its number (1–6) |
+| Pick a tile | Click its picture or press its number (1–5) |
 | Place, erase or pan | P, E or H. With Q/E rotation enabled, X erases. |
+| Select a patch | Click the first tile, then Shift-click to add or remove tiles. ⌘A selects the board. |
+| Copy in the same orientation | ⌘C then ⌘V on a board of the same family. Rotate the preview, then click to place. Esc cancels. Undo removes the copy in one step. |
 | Move a tile | Drag it. An invalid drop returns it to its starting position. |
 | Turn by 36°, 45° or 30° | R or ⇧R. Enable Q (left) and E (right) in Settings → General. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
 | Flip a mirrorable C4 or F4 tile | F on the brush, a selection or a dragged tile. |
@@ -65,6 +67,9 @@ Use the Patch menu or the **Patch tools** button. Preview original, overlay and 
 - **Inflate by φ** (Penrose) enlarges the patch and subdivides it into unit tiles of the same family. The dashed overlay traces the original edges after scaling. Completing boundary tiles can extend the result beyond this outline.
 - **Convert** maps rhombs to kites and darts at unit scale. Each thick rhomb yields a dart. Each single arrow becomes a kite axis. The inverse recovers a thick rhomb from each dart and a thin rhomb from each short side shared by two kites. It omits ambiguous unpaired half-kites on the rim.
 - **Convert to rhombs (×φ)** scales P2 first. Each long side becomes a thick rhomb diagonal, and each kite adds a thin rhomb. This works even on an isolated kite.
+- **Ammann–Beenker ↔ Boyle’s C4** cuts the square and rhomb corners and inserts an octagon at each vertex. The inverse restores the parent faces.
+- **Socolar ↔ Boyle’s F4** puts a triangle at each Socolar vertex. Squares and hexagons map to squares and shields. A rhomb corresponds to two triangles sharing an edge. In F4 units the Socolar step is (1 + ζ)/√3 with ζ = exp(iπ/6). Each component can require a small common translation to put the corners on the integral lattice. See the [Socolar](https://tilings.math.uni-bielefeld.de/substitution/socolar/) and [shield](https://tilings.math.uni-bielefeld.de/substitution/shield/) tilings.
+- **Finite patches** can admit several decorations. The conversion prefers the fitted vertex arrows and checks both line colors together, even if you hide one in the preview. Where no common projection fits, it uses local contacts. If the markings conflict, Defect mode estimates a decoration and reports the breaks. The number of breaks can depend on the fit. An inverse conversion recovers geometry. It can lose boundary information, restore an absent rhomb whose four triangle centers survive, or discard a choice of decoration. Keep the source for comparison.
 
 The preview reports conflicting completions. Applying a conversion replaces the destination board. The source remains available.
 
@@ -108,9 +113,13 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 | Socolar | Square, 30° rhomb, regular hexagon | 30° | 2 + √3 |
 | Square–triangle | Square, equilateral triangle | 30° | 2 + √3 |
 
-On these three boards, **Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **Vertex stars** marks closed stars with solid dots and incomplete ones with rings.
+On these three boards, **Strict** checks whether every occupied sector at each vertex fits into a permitted complete star. This checks the undecorated local geometry. It does not enforce global quasiperiodicity. **M** shows the following markings.
 
-An isolated Ammann–Beenker square carries its A1 markings through eight successive 45° turns. A connected patch uses a single shared grid. The square has only two distinct footprints for the local star and snapping tests.
+- **Ammann–Beenker** uses fitted edge arrows and the broad vertex key. See [Lê, Fig. 2](https://letu.math.gatech.edu/Papers/Local_Rules.pdf#page=7) and [Gähler, §3](https://d-nb.info/1034528165/34#page=3).
+- **Socolar** shows projection arrows. Edge arrows point outward in internal space. Each broad arrow points to the corner of the dual triangle nearest the window center in internal space. The historical Socolar vertex glyph remains unverified.
+- **Square–triangle** shows solid dots for complete stars and rings for incomplete ones. The other two boards also use these indicators where no common projection fits.
+
+An isolated square carries its A1 markings through eight 45° turns on Ammann–Beenker and twelve 30° turns on Socolar. A connected patch uses a shared grid. The square has two or three distinct footprints respectively for star and snapping tests.
 
 ### Boyle’s C4 and Boyle’s F4
 
@@ -119,7 +128,7 @@ Latham Boyle developed these two decorated tile sets after his joint work with P
 | Board | Pieces | Rotation |
 | --- | --- | --- |
 | C4 | Cut square, cut 45° rhomb, octagon | 45° |
-| F4 | Cut square, two triangle decorations, hexagon, two dodecagon decorations | 30° |
+| F4 | Cut square, two triangle decorations, hexagon, one flippable dodecagon | 30° |
 
 - Snapping tries both faces of an asymmetric tile, including during a drag. **Flip** still chooses a face manually. Option suspends snapping. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
 - **M** shows the edge markings. Match the number and direction of arrows, and on F4 the edge colors too. Check every shared segment, including those with color alone.
@@ -148,7 +157,7 @@ The alternative octagonal [square diagonals](https://doi.org/10.1088/1674-1056/a
 
 The sample patches and inflation for Ammann–Beenker and Socolar use [projection windows](https://arxiv.org/abs/2207.05552). Inflation needs a common window translation for the starting vertices. The app reports when it cannot find one. Window tests use floating-point arithmetic, while tile geometry remains exact. Square–triangle uses the [Stampfli wheel construction](https://softqc.wordpress.com/quasicrystals/) with a consistent wheel orientation.
 
-Forced moves, undo, saved workspaces and figure export work across all seven boards. Hole solving and inflation are available on the original five boards. Conversion is between P2 and P3. The decapod builder creates P3 patches.
+Forced moves, undo, saved workspaces and figure export work across all seven boards. Hole solving and inflation are available on the original five boards. Conversion pairs P2 with P3, Ammann–Beenker with C4, and Socolar with F4. The decapod builder creates P3 patches.
 
 ## Local development
 

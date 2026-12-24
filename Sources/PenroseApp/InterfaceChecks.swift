@@ -334,11 +334,13 @@ import PenroseCore
             }
             require(valid, "Valid " + example.rawValue + " · " + family.title)
         }
-        if family == .octagonal {
+        if usesA1 {
+            let kind: Kind = family == .octagonal ? .octSquare : .dodecSquare
+            let quarter = family.order / 4
             studio.start(nil)
             key("e", code: 14)
             require(studio.tool == .erase, "Classic E selects Erase")
-            studio.choose(.octSquare)
+            studio.choose(kind)
             key("r", code: 15)
             require(studio.turn == 1, "R turns the brush left")
             key("R", code: 15, flags: .shift)
@@ -348,44 +350,54 @@ import PenroseCore
                     studio.preferences.shortcut(for: .erase) == "X", "Key labels follow Q/E controls")
             studio.preferences.showShortcutLabels = false
             key("e", code: 14)
-            require(studio.turn == 7 && studio.tool == .place, "E turns the brush right in Q/E mode")
+            require(studio.turn == family.order - 1 && studio.tool == .place, "E turns the brush right in Q/E mode")
             key("q", code: 12)
             require(studio.turn == 0, "Q turns it left")
             click(canvas.viewPoint(.zero))
             let square = studio.tiles[0]
             click(point(square))
             var turns = Set<Int>()
-            for _ in 0..<8 {
+            for step in 1...family.order {
                 key("q", code: 12)
                 turns.insert(studio.selected?.turn ?? -1)
+                if step.isMultiple(of: quarter) {
+                    require(studio.selected?.matchingPose == square, "A quarter turn preserves the exact footprint")
+                }
             }
-            require(turns == Set(0..<8) && studio.selected == square, "Eight distinct square turns by keyboard")
+            require(turns == Set(0..<family.order) && studio.selected == square,
+                    "Every decorated square turn by keyboard · " + family.title)
             key("x", code: 7)
             require(studio.tool == .erase, "X selects Erase in Q/E mode")
             studio.preferences.showShortcutLabels = true
             studio.preferences.qeRotation = false
             require(studio.preferences.leftKey == "R" && studio.preferences.rightKey == "⇧R" &&
                     studio.preferences.shortcut(for: .erase) == "E", "Key labels follow classic controls")
-            let e = square.edges[0]
-            let snap = Preview(point: (e.a.point + e.b.point) * 0.5, scale: 100, patch: studio.patch,
-                               kind: .octSquare, turn: 6, strict: true, dragging: false, free: false)
-            require(snap.tile?.turn == 6 && snap.tile?.matchingPose == studio.patch.placements(
-                    on: e, kind: .octSquare, strict: true).first, "Square snap preserves its decorated turn")
+            // A Socolar square can attach to a hexagon but not to another square.
+            let neighbor: Kind = family == .octagonal ? .octSquare : .hexagon
+            for step in 0..<family.order {
+                let patch = Patch([Tile(neighbor, turn: step % quarter)])
+                let e = patch.boundary.first { $0.direction == step % quarter }!
+                let snap = Preview(point: (e.a.point + e.b.point) * 0.5, scale: 100, patch: patch,
+                                   kind: kind, turn: step, strict: true, dragging: false, free: false)
+                require(snap.tile?.turn == step && snap.tile?.matchingPose == patch.placements(
+                        on: e, kind: kind, strict: true).first, "Square snap preserves its decorated turn")
+            }
         }
         if family.isBoyle {
             // Withhold a mirrored tile from the canonical sample. Move
             // the other face from open space into its exact footprint.
-            let target = sample[2]
-            var rest = sample
-            rest.remove(at: 2)
-            let loose = Tile(target.kind, at: Vertex(7, 0, 0, 0, order: family.order),
-                             turn: target.turn, mirrored: !target.mirrored)
-            let before = rest + [loose]
-            studio.edit(before, fit: true)
-            drag(point(loose), point(target))
-            require(studio.tiles == rest + [target], "Drag automatically flips into a strict gap · " + family.title)
-            studio.undo()
-            require(studio.tiles == before, "Undo restores the original face and position")
+            for index in family == .boyleF4 ? [2, 0] : [2] {
+                var rest = sample
+                let target = rest.remove(at: index)
+                let loose = Tile(target.kind, at: Vertex(7, 0, 0, 0, order: family.order),
+                                 turn: target.turn, mirrored: !target.mirrored)
+                let before = rest + [loose]
+                studio.edit(before, fit: true)
+                drag(point(loose), point(target))
+                require(studio.tiles == rest + [target], "Drag automatically flips into a strict gap · " + target.kind.title)
+                studio.undo()
+                require(studio.tiles == before, "Undo restores the original face and position")
+            }
             studio.edit(Array(sample.prefix(12)), fit: true)
             studio.showAnalysis(true, extrapolating: .red)
             let red = studio.analysis?.lineMoves ?? []
@@ -507,6 +519,33 @@ import PenroseCore
             studio.undo()
             require(studio.document.kites == original.kites && studio.document.rhombs == original.rhombs &&
                     studio.family == family, "Undo restores both tabletops")
+        }
+        for (from, to) in [(Family.octagonal, Family.boyleC4), (.socolar, .boyleF4)] {
+            studio.switchTo(from)
+            studio.edit(OtherTilings.example(from), fit: true)
+            let original = studio.document
+            if from == .socolar {
+                studio.operation = .convert
+                snapshot("socolar-to-f4", sheet: true)
+                require(window.attachedSheet != nil && studio.document == original, "Conversion preview preserves the source")
+                studio.operation = nil
+                RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+            }
+            let forward = try PatchOperation.convert.result(studio.tiles)
+            studio.acceptTransform(forward)
+            require(studio.family == to && studio.document.redBars && studio.document.blueBars &&
+                    studio.document.board(from) == original.tiles, "Keep source and show both patterns · " + to.title)
+            let back = try PatchOperation.convert.result(forward)
+            studio.acceptTransform(back)
+            require(studio.family == from && back.count == original.tiles.count, "Reverse · " + from.title)
+            studio.undo()
+            require(studio.tiles == forward && studio.family == to, "Undo inverse · " + to.title)
+            studio.undo()
+            require(studio.document == original, "Undo restores boards and layers · " + from.title)
+            studio.acceptTransform(forward, red: false, blue: true)
+            require(!studio.document.redBars && studio.document.blueBars, "Transfer preview line selection · " + to.title)
+            studio.undo()
+            require(studio.document == original, "Undo a single-layer conversion")
         }
     } catch { require(false, "Transform failed \(error)") }
     studio.switchTo(.rhombs)
@@ -726,6 +765,8 @@ import PenroseCore
             let parsed = try XMLDocument(data: svg, options: [])
             let source = String(decoding: svg, as: UTF8.self)
             if family == .octagonal || family == .socolar {
+                require(source.contains("id=\"arrows\"") && source.contains("id=\"vertex-arrows\""),
+                        "Export edge and vertex arrows · " + family.title)
                 for axis in 0..<(family.order / 2) {
                     require(source.contains("id=\"ammann-\(axis)\""), "Export A1 family \(axis + 1)")
                 }
@@ -1007,6 +1048,7 @@ import PenroseCore
     invalid.rhombs = [Tile(.thin), Tile(.thin)]
     let accepted = try? Workspace.read(JSONEncoder().encode(invalid))
     require(accepted == nil, "Refuse overlapping file")
+    checkPatchStamp(studio, canvas, click: click, key: key, require: require)
     print("All tabletop checks passed.")
     exit(0)
 }

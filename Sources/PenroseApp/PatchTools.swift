@@ -8,16 +8,34 @@ enum PatchOperation: String, Identifiable {
     var id: String { rawValue }
     func title(for family: Family) -> String {
         if self == .inflate { return "Inflate by " + family.scaleLabel }
-        return self != .convert ? rawValue : "Convert to " + (family == .rhombs ? "kites & darts" : "rhombs")
+        guard self == .convert else { return rawValue }
+        switch family {
+        case .rhombs: return "Convert to kites & darts"
+        case .kites: return "Convert to rhombs"
+        case .octagonal: return "Convert to Boyle’s C4"
+        case .boyleC4: return "Convert to Ammann–Beenker"
+        case .socolar: return "Convert to Boyle’s F4"
+        case .boyleF4: return "Convert to Socolar"
+        case .squareTriangle: return rawValue
+        }
     }
+
     func result(_ input: [Tile]) throws -> [Tile] {
+        try preview(input, strict: true).tiles
+    }
+
+    func preview(_ input: [Tile], strict: Bool) throws -> (tiles: [Tile], note: String?) {
+        if self == .convert, let family = input.first?.kind.family, !family.isPenrose {
+            let conversion = try BoyleConversion.convert(input, strict: strict)
+            return (conversion.tiles, conversion.note)
+        }
         let operation: TilingTransform
         switch self {
         case .inflate: operation = .inflate
         case .convert: operation = .convert
         case .scaled: operation = .scaled
         }
-        return try operation.apply(to: input)
+        return (try operation.apply(to: input), nil)
     }
 }
 
@@ -35,13 +53,13 @@ struct PatchActions: View {
                     Label("Convert to rhombs (×φ)…", systemImage: "diamond")
                 }
             }
-            if studio.family.isPenrose {
+            if studio.family != .squareTriangle {
                 Button { studio.operation = .convert } label: {
                     Label(PatchOperation.convert.title(for: studio.family) + "…", systemImage: "arrow.triangle.2.circlepath")
                 }
             }
         }.disabled(studio.tiles.isEmpty)
-        if !studio.family.isBoyle { Divider() }
+        Divider()
         Toggle("Show forced moves and dead ends", isOn: Binding(
             get: { studio.analysisEnabled }, set: { studio.showAnalysis($0) }))
             .keyboardShortcut("g", modifiers: [.command])
@@ -72,8 +90,11 @@ struct TransformSheet: View {
     let operation: PatchOperation
     @Environment(\.dismiss) private var dismiss
     @State private var result: [Tile]?
+    @State private var note: String?
     @State private var problem: String?
     @State private var layer = 1
+    @State private var red = true
+    @State private var blue = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -94,6 +115,11 @@ struct TransformSheet: View {
                     Text(counts(studio.tiles))
                     Image(systemName: "arrow.right").foregroundStyle(Color.quiet)
                     Text(counts(result)).foregroundStyle(Color.pine)
+                    if layer == 0 ? studio.family.isBoyle : result.first?.kind.family.isBoyle == true {
+                        Spacer()
+                        Toggle("Red lines", isOn: $red).toggleStyle(.checkbox)
+                        Toggle("Blue lines", isOn: $blue).toggleStyle(.checkbox)
+                    }
                 }.font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Text(explanation).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
             } else if let problem {
@@ -106,7 +132,7 @@ struct TransformSheet: View {
                 Button(result == nil ? "Close" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 if let result {
                     Button(operation == .inflate ? "Inflate" : "Use converted patch") {
-                        studio.acceptTransform(result)
+                        studio.acceptTransform(result, red: red, blue: blue)
                         dismiss()
                     }.keyboardShortcut(.defaultAction)
                 }
@@ -114,9 +140,14 @@ struct TransformSheet: View {
         }
         .padding(23).frame(width: 600).background(Color.shell)
         .task {
-            let input = studio.tiles, action = operation
+            let input = studio.tiles, action = operation, strict = studio.document.strict
             do {
-                result = try await Task.detached(priority: .userInitiated) { try action.result(input) }.value
+                let output = try await Task.detached(priority: .userInitiated) {
+                    try action.preview(input, strict: strict)
+                }.value
+                if output.tiles.first?.kind.family.isBoyle == true { layer = 2 }
+                note = output.note
+                result = output.tiles
             } catch { problem = error.localizedDescription }
         }
     }
@@ -132,6 +163,11 @@ struct TransformSheet: View {
         if operation == .scaled {
             return "The original patch is scaled by φ. Each long side becomes the diagonal of a thick rhomb. This replaces the rhomb board. Undo restores it."
         }
+        if !studio.family.isPenrose {
+            let warning = note.map { $0 + " " } ?? ""
+            let dest = result?.first?.kind.family.title ?? "the destination"
+            return warning + "This replaces the " + dest + " board. The source stays available. Undo restores both boards."
+        }
         let rim = studio.family == .rhombs ? "Boundary half-kites are completed." :
             "Unpaired boundary half-kites are omitted. Darts determine whole thick rhombs."
         return rim + " This replaces the other board. Undo restores it."
@@ -139,17 +175,26 @@ struct TransformSheet: View {
 
     private func comparison(_ result: [Tile]) -> some View {
         let before = studio.tiles
-        let factor: CGFloat = operation != .convert ? studio.family.inflation : 1
+        let toShield = operation == .convert && studio.family == .socolar
+        let fromShield = operation == .convert && studio.family == .boyleF4
+        let ratio = CGFloat(sqrt((2 + sqrt(3.0)) / 3))
+        let factor: CGFloat = operation != .convert ? studio.family.inflation :
+            (toShield ? ratio : (fromShield ? 1 / ratio : 1))
+        let twist: CGFloat = toShield ? .pi/12 : (fromShield ? -.pi/12 : 0)
+        let original = CGAffineTransform(rotationAngle: twist).scaledBy(x: factor, y: factor)
+        let red = red, blue = blue
+        let beforeBars = (red || blue) && studio.family.isBoyle
+        let afterBars = (red || blue) && result.first?.kind.family.isBoyle == true
         let angle = studio.family.angle
         let style = studio.preferences.style
         let layer = layer
         return Canvas { context, size in
             let rotation = CGAffineTransform(rotationAngle: angle)
             var box = CGRect.null
-            for (tiles, multiplier) in [(before, factor), (result, 1.0)] {
+            for (tiles, map) in [(before, original), (result, .identity)] {
                 for tile in tiles {
                     for corner in tile.vertices {
-                        let p = (corner.point * multiplier).applying(rotation)
+                        let p = corner.point.applying(map).applying(rotation)
                         box = box.union(CGRect(origin: p, size: .zero))
                     }
                 }
@@ -160,14 +205,16 @@ struct TransformSheet: View {
                 g.scaleBy(x: s, y: -s)
                 g.rotate(by: angle)
                 if layer == 0 {
-                    g.scaleBy(x: factor, y: factor)
-                    TileArt.draw(before, in: g, scale: s * factor, marks: false, bars: false, style: style)
+                    g.concatenate(original)
+                    TileArt.draw(before, in: g, scale: s * factor, marks: false, bars: beforeBars,
+                                 style: style, redBars: red, blueBars: blue)
                 } else {
-                    TileArt.draw(result, in: g, scale: s, marks: false, bars: false, style: style)
+                    TileArt.draw(result, in: g, scale: s, marks: false, bars: afterBars,
+                                 style: style, redBars: red, blueBars: blue)
                     if layer == 1 {
                         let outline = CGMutablePath()
                         for tile in before {
-                            outline.addLines(between: tile.vertices.map { $0.point * factor })
+                            outline.addLines(between: tile.vertices.map { $0.point.applying(original) })
                             outline.closeSubpath()
                         }
                         g.setLineJoin(.round)

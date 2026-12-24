@@ -45,6 +45,19 @@ public struct Vertex: Hashable, Codable, Sendable {
         }
     }
 
+    /// Multiplication by ζᵗ in the integral basis, with no screen-space rounding.
+    public func rotated(by turns: Int) -> Vertex {
+        let k = modulo(turns, order)
+        if k == 0 { return self }
+        let x = Vertex.unit(k, order: order), y = Vertex.unit(k+1, order: order)
+        let z = Vertex.unit(k+2, order: order), w = Vertex.unit(k+3, order: order)
+        func component(_ r: Int, _ s: Int, _ t: Int, _ u: Int) -> Int {
+            a*r + b*s + c*t + d*u
+        }
+        return Vertex(component(x.a,y.a,z.a,w.a), component(x.b,y.b,z.b,w.b),
+                      component(x.c,y.c,z.c,w.c), component(x.d,y.d,z.d,w.d), order: order)
+    }
+
     /// At orders 8 and 12, ζ + ζ⁻¹ is √2 and √3 respectively.
     static func radialOffsets(order: Int, integer: Int, radical: Int) -> [Vertex] {
         (0..<order).map { k in

@@ -122,18 +122,26 @@ public enum OtherTilings {
         return children
     }
 
-    private static let singleSquarePhase = Cut.fitting([Tile(.octSquare)])?.phase
+    private static let octagonalSquarePhase = Cut.fitting([Tile(.octSquare)])?.phase
 
     /// Keep the inflation and drawing conventions for the two embeddings
     /// and the two Socolar residues in one place.
     static func gridPhase(_ tiles: [Tile]) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
-        // An isolated square has no neighbours to constrain its decoration.
-        // Rotate the original A1 phase in internal space, ζ ↦ ζ³. Connected
-        // pieces still share one compatible phase across every seam.
-        if tiles.count == 1, let tile = tiles.first, tile.kind == .octSquare,
-           let p = singleSquarePhase {
-            let r = Vertex.unit(3 * tile.turn, order: 8).point
-            return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, 1, 1)
+        // Only an isolated square can choose its own A1 phase.
+        // Connected pieces share a fit independent of the starting corner.
+        if tiles.count == 1, let tile = tiles.first {
+            if tile.kind == .octSquare, let p = octagonalSquarePhase {
+                let r = Vertex.unit(3 * tile.turn, order: 8).point
+                return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, 1, 1)
+            }
+            if tile.kind == .dodecSquare {
+                // At turn zero the phase is zero. Steps 1 and ζ³ change
+                // the residues by (1,0) and (0,−1), forcing (1,2) at the
+                // origin. Multiplication by ζ sends (m,n) to (−n,m) mod 3.
+                var (m, n) = (1, 2)
+                for _ in 0..<tile.turn { (m, n) = (3 - n, m) }
+                return (tile.origin, 0, 0, m, n)
+            }
         }
         guard !tiles.isEmpty, let cut = Cut.fitting(tiles) else { return nil }
         return (cut.origin, CGFloat(cut.phase.x), CGFloat(cut.phase.y), cut.m, cut.n)

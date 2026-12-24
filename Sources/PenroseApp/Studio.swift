@@ -90,6 +90,10 @@ struct Workspace: Codable, Equatable {
         }
     }
 
+    var needsProjection: Bool {
+        (family == .octagonal || family == .socolar) && (marks || (bars && refined))
+    }
+
     mutating func copyDisplay(from other: Workspace) {
         marks = other.marks
         standardBars = other.standardBars
@@ -138,16 +142,8 @@ struct Workspace: Codable, Equatable {
         guard (1...3).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
         for family in Family.allCases {
             guard let list = doc.board(family) else { continue }
-            var nearby = [SIMD2<Int>: [Tile]]()
-            for tile in list {
-                guard tile.kind.family == family else { throw CocoaError(.fileReadCorruptFile) }
-                let cell = SIMD2(Int(floor(tile.center.x / 3)), Int(floor(tile.center.y / 3)))
-                var candidates: [Tile] = []
-                for i in -1...1 {
-                    for j in -1...1 { candidates += nearby[cell &+ SIMD2(i, j)] ?? [] }
-                }
-                guard Patch(candidates).check(tile) != .blocked else { throw CocoaError(.fileReadCorruptFile) }
-                nearby[cell, default: []].append(tile)
+            guard TileNeighborhood().check(list, family: family) != .blocked else {
+                throw CocoaError(.fileReadCorruptFile)
             }
         }
         return doc
@@ -174,10 +170,14 @@ struct Workspace: Codable, Equatable {
     @Published private(set) var brush: Kind
     @Published private(set) var turn: Int
     @Published private(set) var brushMirrored = false
-    var canFlip: Bool { (selected?.kind ?? brush).canMirror }
+    var canFlip: Bool { selectedIndices.count <= 1 && canvas?.isPasting != true && (selected?.kind ?? brush).canMirror }
     var isFlipped: Bool { selected?.mirrored ?? brushMirrored }
     @Published var tool: Tool = .place
-    @Published var selection: Int?
+    @Published var selectedIndices = IndexSet()
+    var selection: Int? {
+        get { selectedIndices.count == 1 ? selectedIndices.first : nil }
+        set { selectedIndices = newValue.map { IndexSet(integer: $0) } ?? [] }
+    }
     @Published var hint = ""
     @Published var hintIsError = false
     @Published var zoom = 100
@@ -274,7 +274,10 @@ struct Workspace: Codable, Equatable {
     var tiles: [Tile] { document.tiles }
     private var savedGrid: AmmannGrid?
     var displayedGrid: AmmannGrid? {
-        guard document.bars, document.refined else { return nil }
+        document.bars && document.refined ? fittedGrid : nil
+    }
+    var fittedGrid: AmmannGrid? {
+        guard document.needsProjection else { return nil }
         if savedGrid == nil { savedGrid = AmmannGrid(tiles) }
         return savedGrid
     }
@@ -395,6 +398,7 @@ struct Workspace: Codable, Equatable {
 
     func choose(_ kind: Kind) {
         guard family == kind.family else { return }
+        if canvas?.isPasting == true { canvas?.resetInput() }
         brush = kind
         turn = kind.initialTurn
         brushMirrored = false
@@ -454,6 +458,13 @@ struct Workspace: Codable, Equatable {
         return true
     }
 
+    func removeSelection() {
+        guard !selectedIndices.isEmpty else { return }
+        var updated = tiles
+        updated.remove(atOffsets: selectedIndices)
+        edit(updated)
+    }
+
     func remove(_ index: Int?) {
         guard let i = index, tiles.indices.contains(i) else { return }
         var updated = tiles
@@ -470,13 +481,17 @@ struct Workspace: Codable, Equatable {
         commit(state, fit: true)
     }
 
-    func acceptTransform(_ output: [Tile]) {
+    func acceptTransform(_ output: [Tile], red: Bool = true, blue: Bool = true) {
         guard let kind = output.first?.kind else { return }
         var state = document
         state.family = kind.family
         state.tiles = output
+        if kind.family.isBoyle {
+            state.redBars = red
+            state.blueBars = blue
+        }
         tool = .place
-        commit(state, fit: true)
+        commit(state, fit: true, includeDisplay: kind.family.isBoyle)
     }
 
     func toggleBoards() {
@@ -667,7 +682,7 @@ extension Studio {
 
     private var currentEditor: WorkspaceTab.Editor {
         .init(tool: tool, brush: brush, turn: turn, mirrored: brushMirrored,
-              selection: selection, viewport: canvas?.viewport,
+              selection: selectedIndices, viewport: canvas?.viewport,
               analysis: analysisEnabled, inference: inference)
     }
 
@@ -681,7 +696,7 @@ extension Studio {
         turn = editor?.turn ?? brush.initialTurn
         brushMirrored = editor?.mirrored ?? false
         tool = editor?.tool ?? .place
-        selection = editor?.selection
+        selectedIndices = editor?.selection ?? []
         reloadCanvas(fit: editor?.viewport == nil)
         if let view = editor?.viewport { canvas?.viewport = view }
         if let editor, editor.analysis { showAnalysis(true, extrapolating: editor.inference) }
