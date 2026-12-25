@@ -5,25 +5,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Penrose</title>
         <sparkle:bundleIdentifier>org.penrose-tabletop.Penrose</sparkle:bundleIdentifier>
         <item>
-            <title>0.9.1</title>
-            <pubDate>Thu, 24 Dec 2026 13:02:18 -0500</pubDate>
-            <sparkle:version>13</sparkle:version>
-            <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+            <title>0.9.2</title>
+            <pubDate>Thu, 24 Dec 2026 20:45:57 -0500</pubDate>
+            <sparkle:version>14</sparkle:version>
+            <sparkle:shortVersionString>0.9.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.1
+            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.2
 
-• Open several workspaces in tabs. Click + or press ⌘T for a blank board in the current tile family. Drag tabs to rearrange them.
-• Right-click a tab and choose Duplicate Tab to try a different move. The copy keeps your unsaved edits and view, and starts its own undo history.
-• Press Control-Tab or Control-Shift-Tab to switch tabs. Tab and Shift-Tab still cycle tile placements.
-• Reopening an open file selects its tab. Use File → Revert to Saved to reload from disk. You can undo a reload.
-• Updates now use Sparkle 2.11.1.
+• Copy a tile or a patch in its current orientation. Shift-click to select more tiles, press ⌘C then ⌘V, rotate the preview with Q or E and click to place it. Esc cancels. Undo removes the whole copy.
+• Use Patch → Convert to go between Ammann–Beenker and Boyle’s C4, or between Socolar and Boyle’s F4. Preview the red and blue lines separately. The source board stays available.
+• Socolar squares now rotate through all twelve 30° steps. Boyle’s F4 has one Vertex tile. Press F to flip it. Older boards retain both orientations.
+• Press M for edge and vertex arrows on Ammann–Beenker. Socolar shows projection arrows derived from the dual F4 triangles. Strict mode still checks local vertex stars.
 
-Penrose restores open tabs and unsaved work when you return. Saved JSON files use the same format as before. Each file contains the boards in one tab.
+Finite patches can admit several decorations. Check the preview for gaps that may change on conversion. In Defect mode, the reported breaks are one possible fit.
 ]]></description>
-            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.1/Penrose-0.9.1.zip" length="4229750" type="application/octet-stream" sparkle:edSignature="XRmxErFfQDB1NVisZjsK7oOFUflnbxsWUEVDLvvbmiowbJK+uTAarSC6sJbHUbar00j5bM0aQWLxkGdJU7dGAA=="></enclosure>
+            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.2/Penrose-0.9.2.zip" length="4386300" type="application/octet-stream" sparkle:edSignature="zWD+5MhUvXWGe5ysLwmtQLd/74rinO/6glOvEOG92RcJ31Tpq0eSUe75H35Sd8t/tR0+06AxfyRAOqvocEnBCA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: XQB+zyrm9bvkXvp7lXH947IiOVirRITZWhukvvM/IWZFk9Io+LAi8gmNw/vKtysaPEPFoMq8na8uI1lfUqIPAQ==
-length: 1920
+edSignature: D4sdJ6S2SlkwywRSl5v/0HUoEwXuSsqIq7F0TvljJxpM0X9V6M3Kh2A//E7cFeXald6/fyFbvBchIUBpepF1Cg==
+length: 2113
 -->
