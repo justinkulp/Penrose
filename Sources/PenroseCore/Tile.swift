@@ -45,20 +45,20 @@ public enum Kind: String, CaseIterable, Codable, Sendable {
     public var orientationCount: Int {
         switch self {
         case .thick, .thin, .kite, .dart: return 10
-        case .hexagon: return 2
         case .triSquare: return 3
-        case .octRhomb, .triangle: return 4
-        case .dodecRhomb: return 6
-        case .octSquare, .c4Square, .c4Rhomb, .c4Octagon: return 8
-        case .dodecSquare, .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon: return 12
+        case .triangle: return 4
+        case .octSquare, .octRhomb, .c4Square, .c4Rhomb, .c4Octagon: return 8
+        case .dodecSquare, .dodecRhomb, .hexagon, .f4Square, .f4TriangleA, .f4TriangleB, .f4Hexagon, .f4Dodecagon: return 12
         }
     }
 
-    /// A1 squares turn with their bars. Star matching, snapping and
-    /// projection identify the four starting corners of each footprint.
+    /// Star matching, snapping and projection identify equivalent starting
+    /// corners of each A1 footprint, including opposite rhomb tips.
     public var matchingOrientationCount: Int {
         switch self {
+        case .octRhomb, .dodecRhomb: return family.order / 2
         case .octSquare, .dodecSquare: return family.order / 4
+        case .hexagon: return family.order / 6
         default: return orientationCount
         }
     }
@@ -115,6 +115,9 @@ public struct Tile: Hashable, Codable, Sendable {
     public let origin: Vertex
     public let turn: Int
     public let mirrored: Bool
+    // A generated or imported projection can differ from the free motif.
+    // The registration is relative to this tile, never to its neighbors.
+    var a1: A1Registration?
 
     var poseIndex: Int { turn + (mirrored ? kind.orientationCount : 0) }
 
@@ -143,15 +146,29 @@ public struct Tile: Hashable, Codable, Sendable {
     }
 
     public func translated(by delta: Vertex) -> Tile {
-        Tile(kind, at: origin + delta, turn: turn, mirrored: mirrored)
+        Tile(kind, at: origin + delta, turn: turn, mirrored: mirrored).carryingMarkings(of: self)
     }
 
-    /// Relabel the same polygon for operations that ignore the square’s
+    /// Transfer the original tile's artwork when explicitly moving or rotating it.
+    public func carryingMarkings(of source: Tile) -> Tile {
+        guard kind == source.kind, let registration = source.a1 else { return self }
+        var result = self
+        result.a1 = registration
+        return result
+    }
+
+    /// Relabel the same polygon for operations that ignore the tile’s
     /// A1 orientation. Keep the actual pose in saves, undo and previews.
     public var matchingPose: Tile {
         let period = kind.matchingOrientationCount
-        guard turn >= period else { return self }
-        return Tile(kind, at: vertices[4 - turn / period], turn: turn % period)
+        guard turn >= period else {
+            return a1 == nil ? self : Tile(kind, at: origin, turn: turn, mirrored: mirrored)
+        }
+        let corners = vertices
+        // Each rhomb half-turn skips two corners, each regular polygon
+        // symmetry skips one. The canonical turn starts that many steps back.
+        let skip = corners.count * (turn / period) / (kind.orientationCount / period)
+        return Tile(kind, at: corners[corners.count - skip], turn: turn % period)
     }
 
     /// Parent faces have unit sides. A vertex tile has no parent face,
@@ -185,7 +202,7 @@ public struct Tile: Hashable, Codable, Sendable {
         return CGPoint(x: total.x / n, y: total.y / n)
     }
 
-    private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored }
+    private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored, a1 }
 
     // Format 3 stores the two hands of the F4 vertex as separate names.
     // Retain that spelling so older readers also restore the correct face.
@@ -197,6 +214,7 @@ public struct Tile: Hashable, Codable, Sendable {
         try output.encode(flipped ? Self.flippedVertex : kind.rawValue, forKey: .kind)
         try output.encode(origin, forKey: .origin)
         try output.encode(turn, forKey: .turn)
+        try output.encodeIfPresent(a1, forKey: .a1)
         if mirrored && !flipped { try output.encode(true, forKey: .mirrored) }
     }
 
@@ -216,6 +234,13 @@ public struct Tile: Hashable, Codable, Sendable {
         let mirrored = try input.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
         self.init(kind, at: origin, turn: try input.decode(Int.self, forKey: .turn),
                   mirrored: flipped || mirrored)
+        if let registration = try input.decodeIfPresent(A1Registration.self, forKey: .a1) {
+            guard registration.valid(for: kind.family) else {
+                throw DecodingError.dataCorruptedError(forKey: .a1, in: input,
+                    debugDescription: "Invalid tile-local A1 registration")
+            }
+            a1 = registration
+        }
     }
 }
 

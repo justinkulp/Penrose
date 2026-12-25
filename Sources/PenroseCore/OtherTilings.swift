@@ -125,27 +125,31 @@ public enum OtherTilings {
         return children
     }
 
-    private static let octagonalSquarePhase = Cut.fitting([Tile(.octSquare)])?.phase
+    // Fit each free polygon once at turn zero. Refitting after a rotation
+    // can choose a different valid window, especially for a lone hexagon.
+    private static let isolatedCuts: [Kind: Cut] = [
+        Kind.octSquare, .octRhomb, .dodecSquare, .dodecRhomb, .hexagon
+    ].reduce(into: [:]) { $0[$1] = Cut.fitting([Tile($1)]) }
 
     /// Keep the inflation and drawing conventions for the two embeddings
     /// and the two Socolar residues in one place.
-    static func gridPhase(_ tiles: [Tile]) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
-        // Only an isolated square can choose its own A1 phase.
-        // Connected pieces share a fit independent of the starting corner.
-        if tiles.count == 1, let tile = tiles.first {
-            if tile.kind == .octSquare, let p = octagonalSquarePhase {
-                let r = Vertex.unit(3 * tile.turn, order: 8).point
-                return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, 1, 1)
-            }
-            if tile.kind == .dodecSquare {
-                // At turn zero the phase is zero. Steps 1 and ζ³ change
-                // the residues by (1,0) and (0,−1), forcing (1,2) at the
-                // origin. Multiplication by ζ sends (m,n) to (−n,m) mod 3.
-                var (m, n) = (1, 2)
+    static func gridPhase(_ tiles: [Tile], legacySingle: Bool = false) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
+        // Old files fitted isolated hexagons and rhombs in their stored
+        // orientation. Preserve that original phase when reading them.
+        if tiles.count == 1, let tile = tiles.first,
+           !legacySingle || tile.kind == .octSquare || tile.kind == .dodecSquare,
+           let cut = isolatedCuts[tile.kind] {
+            // A physical step ζ rotates the internal phase by ζ³ or ζ⁵.
+            let r = Vertex.unit((cut.order / 2 - 1) * tile.turn, order: cut.order).point
+            let p = cut.phase
+            var (m, n) = (cut.m, cut.n)
+            if cut.order == 12 {
+                // Multiplication by ζ sends (m,n) to (−n,m) mod 3.
                 for _ in 0..<tile.turn { (m, n) = (3 - n, m) }
-                return (tile.origin, 0, 0, m, n)
             }
+            return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, m, n)
         }
+        // Connected pieces share a fit independent of the starting corner.
         guard !tiles.isEmpty, let cut = Cut.fitting(tiles) else { return nil }
         return (cut.origin, CGFloat(cut.phase.x), CGFloat(cut.phase.y), cut.m, cut.n)
     }
@@ -272,15 +276,17 @@ public enum OtherTilings {
             for (index,k) in rays.enumerated() {
                 let next = rays[(index + 1) % rays.count]
                 let span = modulo(next - k, order)
+                let face: Tile
                 if span == 1 {
-                    result.append(Tile(rhomb, at: v, turn: k))
+                    face = Tile(rhomb, at: v, turn: k)
                 } else if span == order / 2 - 1 {
-                    result.append(Tile(rhomb, at: v + .unit(next, order: order), turn: k-1))
+                    face = Tile(rhomb, at: v + .unit(next, order: order), turn: k-1)
                 } else if span == order / 4 {
-                    result.append(Tile(square, at: v, turn: k).matchingPose)
+                    face = Tile(square, at: v, turn: k)
                 } else if order == 12 && span == 4 {
-                    result.append(Tile(.hexagon, at: v, turn: k))
+                    face = Tile(.hexagon, at: v, turn: k)
                 } else { throw failure }
+                result.append(face.matchingPose)
             }
             stars[v] = result
             return result

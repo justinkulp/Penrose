@@ -1,9 +1,8 @@
-Penrose 0.9.3
+Penrose 0.9.4
 
-• Rotation has changed. R turns left and ⇧R turns right, including for groups and paste previews. E now selects Erase. Customize shortcuts in Settings → Controls.
-• Press S and drag a box to select a patch. Cut, copy, move or rotate the whole selection. The tab bar shows what you’re moving or pasting.
-• Click Inspect or press I to explore a selection and copy exact coordinates. Press ⌘P to export a PDF or SVG.
-• Press ⌘G to show forced moves. Turn on Auto Complete to apply compatible rounds after placing or pasting. One Undo reverses the whole move. Click Line conflict to see where the lines disagree.
-• Preview up to 12 inflation steps on supported boards. Local checks cannot guarantee that a patch extends indefinitely.
-• Set tile fills and Ammann line colors for each tiling in Appearance.
-• Open Settings → Lifetime to see your favourite tile, collection and six achievements. Counting starts with this version and stays on this Mac.
+• Dragging or pasting a tile or patch preserves its orientation, face and markings. Use R or ⇧R to rotate, or F to flip a single mirrorable tile during a drag.
+• Ammann–Beenker and Socolar tiles keep their own Ammann lines and arrows when you add or remove neighbors. Broken lines stay visible at the seam. Strict still checks local vertex stars on these boards.
+• Socolar hexagons and rhombs now rotate through all twelve 30° turns. Ammann–Beenker rhombs support all eight 45° turns. Press Tab over an edge to cycle through fits.
+• Large Penrose rhomb boards keep enabled lines and arrows when zoomed out. Auto Complete only adds tiles to the board it analyzed.
+
+Older boards open in 0.9.4. Save a separate copy before going back to an older version, which can discard the new marking data.

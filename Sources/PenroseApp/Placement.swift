@@ -24,8 +24,8 @@ extension Tile {
         return p
     }
 
-    // Quantize each square footprint once. For a quarter turn
-    // change only the starting corner, preserving all lattice vertices.
+    // Quantize each footprint once. A cyclic relabeling changes only
+    // the starting corner, preserving all lattice vertices.
     private static func template(_ kind: Kind, turn: Int, mirrored: Bool = false) -> Tile {
         let tile = Tile(kind, turn: turn, mirrored: mirrored)
         guard tile.turn >= kind.matchingOrientationCount else { return tile }
@@ -45,7 +45,7 @@ extension Tile {
     func spun(_ step: Int) -> Tile {
         let n = kind.orientationCount
         let after = Tile(kind, turn: (turn + step + n) % n, mirrored: mirrored)
-        return after.translated(by: origin + pivot - after.pivot)
+        return after.translated(by: origin + pivot - after.pivot).carryingMarkings(of: self)
     }
 
     static func floating(_ kind: Kind, turn: Int, mirrored: Bool = false, center: CGPoint) -> Tile {
@@ -87,7 +87,7 @@ struct RhombIndex {
 
 /// Cache exact fits only while the canvas has one unchanged patch. Reset on
 /// edits and on entering or leaving a drag that removes a tile from the patch.
-/// Brush order, handedness, square rotations and pointer scoring stay live.
+/// Brush order, handedness, decorated turns and pointer scoring stay live.
 final class PreviewFitCache {
     private struct Key: Hashable {
         let edge: Edge
@@ -131,8 +131,9 @@ struct Preview {
     var tile: Tile? { choices.isEmpty ? nil : choices[index] }
 
     init(point p: CGPoint, scale: CGFloat, patch: Patch, kind: Kind, turn: Int, mirrored: Bool = false,
-         strict: Bool, dragging: Bool, free: Bool, fitCache: PreviewFitCache? = nil) {
-        let floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
+         strict: Bool, dragging: Bool, free: Bool, fitCache: PreviewFitCache? = nil, lifted: Tile? = nil) {
+        var floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
+        if let lifted { floating = floating.carryingMarkings(of: lifted) }
         let magnet = min(0.26, max(0.11, 17 / scale))
         if !free {
             let nearby = patch.boundary.compactMap { edge -> (Edge, CGFloat)? in
@@ -140,31 +141,40 @@ struct Preview {
                 return d < 1.15 ? (edge, d) : nil
             }.sorted { $0.1 < $1.1 }
 
-            let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }
+            // A lifted tile can only translate. Match the actual edge vector,
+            // including the cut edges of C4/F4. Strict checks the resulting
+            // contact at its exact position, just like a rigid paste.
+            let sides = dragging ? floating.edges : []
+            let kinds = [kind] + kind.family.kinds.filter { $0 != kind }
             func candidates(_ e: Edge) -> [Tile] {
+                if dragging {
+                    return sides.compactMap { side in
+                        guard side.b - side.a == e.a - e.b else { return nil }
+                        return floating.translated(by: e.b - side.a)
+                    }
+                }
                 let fits = kinds.flatMap { candidate in
                     fitCache?.placements(on: e, kind: candidate, strict: strict, in: patch)
                         ?? patch.placements(on: e, kind: candidate, strict: strict)
                 }
-                let period = kind.matchingOrientationCount
-                if floating.turn >= period {
-                    // Attachments are unique by footprint. Preserve the chosen
-                    // starting corner on that footprint, including after a drag.
-                    return fits.map { tile in
-                        guard tile.kind == kind, tile.turn == floating.turn % period else { return tile }
-                        return Tile(kind, at: tile.vertices[floating.turn / period], turn: floating.turn)
+                guard kind.family == .socolar || kind.family == .octagonal else { return fits }
+                // Star checks count footprints. Tab also offers every decorated
+                // starting corner of each fit, without changing any neighbor.
+                return fits.flatMap { tile -> [Tile] in
+                    let period = tile.kind.matchingOrientationCount
+                    return tile.edges.compactMap { side in
+                        guard side.direction % period == tile.turn else { return nil }
+                        return Tile(tile.kind, at: side.a, turn: side.direction)
                     }
                 }
-                // Keep both hands of the lifted kind. A free drop keeps its
-                // original face, and Tab can still override a snapped choice.
-                return fits
             }
             func preferred(_ options: [Tile]) -> Int {
-                guard kind.family.isBoyle else { return 0 }
+                guard !dragging, kind.family.isBoyle || kind.family == .socolar ||
+                    kind.family == .octagonal else { return 0 }
                 let sameFace: (Tile) -> Bool = { $0.kind == kind && $0.mirrored == mirrored }
-                return options.firstIndex(where: { sameFace($0) && $0.turn == turn })
+                return options.firstIndex(where: { sameFace($0) && $0.turn == floating.turn })
                     ?? options.firstIndex(where: sameFace)
-                    ?? options.firstIndex(where: { $0.kind == kind && $0.turn == turn }) ?? 0
+                    ?? options.firstIndex(where: { $0.kind == kind && $0.turn == floating.turn }) ?? 0
             }
             // Pointing directly at an open edge also reports blocked edges.
             if let (nearest, distance) = nearby.first, distance < magnet, !dragging {
@@ -182,7 +192,7 @@ struct Preview {
                     let distance = length(candidate.center - p)
                     guard distance < magnet || (!dragging && candidate.path.contains(p)) else { continue }
                     let cost = distance + (candidate.kind == kind ? 0 : 0.38)
-                        + (candidate.turn == turn ? 0 : 0.03)
+                        + (candidate.turn == floating.turn ? 0 : 0.03)
                         + (candidate.kind == kind && candidate.mirrored != mirrored ? 0.05 : 0)
                     if cost < best {
                         best = cost

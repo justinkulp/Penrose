@@ -46,6 +46,7 @@ struct TileNeighborhood {
 extension Tile {
     func rotatedAround(_ pivot: Vertex, by step: Int) -> Tile {
         Tile(kind, at: pivot + (origin - pivot).rotated(by: step), turn: turn + step, mirrored: mirrored)
+            .carryingMarkings(of: self)
     }
 }
 
@@ -151,9 +152,9 @@ struct PatchStamp {
         if let snapped, let saved = memo.snapped, saved.delta == snapped { return saved.drop }
         let tiles: [Tile]
         if snapped == nil, shape.count == 1 {
-            // Share the brush's exact quarter-turn pivot for marked squares.
+            // Quantize the footprint without discarding the copied registration.
             let tile = shape[0]
-            tiles = [.floating(tile.kind, turn: tile.turn, mirrored: tile.mirrored, center: point)]
+            tiles = [.floating(tile.kind, turn: tile.turn, mirrored: tile.mirrored, center: point).carryingMarkings(of: tile)]
         } else {
             // Quantize the displacement from the grab, never an existing lattice position.
             let delta = snapped ?? (initial + Vertex.near(shift - initial.point, order: family.order))

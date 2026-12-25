@@ -58,7 +58,9 @@ extension Updates {
 
         • On rhomb boards, use Patch → Extend around defects to keep decapods open and see where placements conflict.
 
-        • Boyle’s C4 and Boyle’s F4 now try both faces when dragging. New boards start with both line layers hidden.
+        • Tiles keep their angle and face when you drag them. Rotate or flip explicitly to change them.
+
+        • Ammann–Beenker and Socolar tiles keep their lines and arrows when you add a neighbor. Socolar hexagons now turn through all twelve angles.
 
         • Rotate tiles, selections and paste previews with the same keys. Change shortcuts in Settings → Controls.
 

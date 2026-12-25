@@ -12,6 +12,12 @@ Do not publish, push, sign with a personal identity, or add telemetry without co
 - Deliver small playable milestones. Give concise progress updates and report exactly what was run. Keep math explanations terse. Prefer formulas and short bullets.
 - Check the app locally before handing over. Ask for design feedback at playable milestones. Update README controls and tests alongside behavior changes.
 
+## Placed tiles are fixed
+
+- Treat the position, orientation, face, arrows and Ammann lines of every placed tile as scientific data. Only an explicit user edit may change the affected tiles. Snapping a moved tile or patch translates it rigidly unless the user explicitly rotates or flips it.
+- Hover, neighbor edits, forcing, Auto Complete and hole filling must never refit or hide existing markings. Leave a broken line visible at the seam. Preserve markings across copy, undo, save, reopen and export. Explicit layer controls change visibility only.
+- Test changes against both compatible and broken seams. Check exact tile data and the rendered markings, including when an edit crosses a rendering threshold.
+
 ## Architecture and conventions
 
 - Swift Package Manager, no external dependencies. Keep AppKit and SwiftUI out of PenroseCore. Use Core Graphics for canvas drawing. Keep view transforms separate from tile data.

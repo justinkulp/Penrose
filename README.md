@@ -31,7 +31,7 @@ These are the default shortcuts. Use **Settings → Controls** (⌘,) to search,
 | Select a patch | Press **S**, then click a tile or drag a box from empty space or an unselected tile. The box selects tiles whose centers are inside. Shift-click or Shift-drag to toggle tiles. ⌘A selects the board. Press **P** to return to Place. |
 | Adjust a selection in Place | Shift-click a tile to add or remove it. |
 | Cut, copy or paste | ⌘X cuts and ⌘C copies. ⌘V previews the tiles on a board of the same family. Click to place. Undo reverses a cut or paste in one step. |
-| Move a tile or group | Drag any selected tile. An invalid drop or Esc leaves the original group in place. A move keeps the clipboard intact. |
+| Move a tile or group | Drag any selected tile. Snapping keeps the angle, face and markings you picked. An invalid drop or Esc leaves the original tiles in place. |
 | Check the clipboard | The tab bar shows the latest Penrose cut or copy until the clipboard changes. A moving or pasted group temporarily takes its place. Hover for a breakdown by kind. |
 | Rotate by 36°, 45° or 30° | **R** rotates left and **⇧R** rotates right. Use them on the brush, a selected tile or group, during a drag, or on a paste preview. A stationary group turns around the vertex nearest its mean tile center. A dragged group turns around the grabbed tile. At a snap target, scroll or press Tab to change the fit. |
 | Flip a mirrorable C4 or F4 tile | F on the brush, one selected tile or a dragged tile. |
@@ -71,9 +71,9 @@ The **Festive Dock icon** defaults to Automatic from December 23 through January
 
 Expand **Statistics** for counts by tile type, holes, exposed edges, edge and vertex defects, and covered area. A hole is a bounded empty region. For an edge-to-edge board with C connected components, V vertices, E edges and T tiles, the count is E − V + C − T. Point contacts connect components. Exposed edges include hole rims. Area uses the actual polygons, with a long kite or dart edge, an uncut parent edge for C4/F4, or an ordinary tile edge as one unit.
 
-**Settings → Lifetime** tracks hand placements on this Mac starting with this build. See your favourite tiles, counts across all 19 tile kinds and six visible achievement goals. Hover over a tile for its count. Pasted and automatically placed tiles do not count. Undo leaves the lifetime total unchanged. You can pause counting and achievements or reset both without affecting your boards.
+**Settings → Lifetime** tracks hand placements on this Mac starting with version 0.9.3. See your favourite tiles, counts across all 19 tile kinds and six visible achievement goals. Hover over a tile for its count. Pasted and automatically placed tiles do not count. Undo leaves the lifetime total unchanged. You can pause counting and achievements or reset both without affecting your boards.
 
-Penrose restores your open tabs, their order and unsaved boards on launch. Use ⌘S to keep a separate file. Choosing an example replaces only the current board in the active tab. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
+Penrose restores your open tabs, their order and unsaved boards on launch. Use ⌘S to keep a separate file. Choosing an example replaces only the current board in the active tab. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. Penrose 0.9.3 and 0.9.4 share the same tab session. Save a separate copy before opening an older version, which can discard [fixed tile markings](Docs/BoardCompatibility.md#fixed-tile-markings). Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
 
 Choose **File → Export Figure…** (⌘P) or click the export icon, then select **PDF** or **SVG** to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
@@ -86,7 +86,7 @@ Use the Patch menu or the **Patch tools** button. Preview original, overlay and 
 - **Convert to rhombs (×φ)** scales P2 first. Each long side becomes a thick rhomb diagonal, and each kite adds a thin rhomb. This works even on an isolated kite.
 - **Ammann–Beenker ↔ Boyle’s C4** cuts the square and rhomb corners and inserts an octagon at each vertex. The inverse restores the parent faces.
 - **Socolar ↔ Boyle’s F4** puts a triangle at each Socolar vertex. Squares and hexagons map to squares and shields. A rhomb corresponds to two triangles sharing an edge. In F4 units the Socolar step is (1 + ζ)/√3 with ζ = exp(iπ/6). Each component can require a small common translation to put the corners on the integral lattice. See the [Socolar](https://tilings.math.uni-bielefeld.de/substitution/socolar/) and [shield](https://tilings.math.uni-bielefeld.de/substitution/shield/) tilings.
-- **Finite patches** can admit several decorations. The conversion prefers the fitted vertex arrows and checks both line colors together, even if you hide one in the preview. Where no common projection fits, it uses local contacts. If the markings conflict, Defect mode estimates a decoration and reports the breaks. The number of breaks can depend on the fit. An inverse conversion recovers geometry. It can lose boundary information, restore an absent rhomb whose four triangle centers survive, or discard a choice of decoration. Keep the source for comparison.
+- **Finite patches** can admit several decorations. Conversion tries a common projection, which can differ from the arrows on manually placed tiles. It leaves the source intact and checks both line colors together, even if you hide one in the preview. Where no common projection fits, it uses local contacts. If the markings conflict, Defect mode estimates a decoration and reports the breaks. The number of breaks can depend on the fit. An inverse conversion recovers geometry. It can lose boundary information, restore an absent rhomb whose four triangle centers survive, or discard a choice of decoration. Keep the source for comparison.
 
 The preview reports conflicting completions. Applying a conversion replaces the destination board. The source remains available.
 
@@ -96,7 +96,7 @@ Enable **Auto Complete** in that bar to repeat compatible forced rounds after ea
 
 Turn off the switch to cancel a pending calculation and keep the manual placement. Growth pauses before exceeding 128 rounds or 10,000 additions in one action, since some exteriors may keep growing. **Continue** runs another batch with its own Undo.
 
-**Extend Ammann lines** adds a test on P3, P2, C4 and F4. It assumes that known lines continue straight across gaps on a common grid, including between disconnected pieces. Each candidate must carry the lines that cross its interior, and its own lines must agree with existing tiles. C4 and F4 can extrapolate red, blue or both independently of display settings. The two fitted A1 overlays and the square–triangle board retain local forcing only.
+**Extend Ammann lines** adds a test on P3, P2, C4 and F4. It assumes that known lines continue straight across gaps on a common grid, including between disconnected pieces. Each candidate must carry the lines that cross its interior, and its own lines must agree with existing tiles. C4 and F4 can extrapolate red, blue or both independently of display settings. Ammann–Beenker, Socolar and square–triangle use local forcing only.
 
 - Try **Rhombs → Examples → Star**, then **Patch → Extend Ammann lines**. Arrows alone force zero tiles. Ten indigo edges together force five thin rhombs.
 - Indigo plus signs mark edges reduced to a single fit. **Strict** previews that fit first. Tab still offers the other local choices with a warning. A line conflict pauses automatic placement. Select **Local only** to ignore extrapolation.
@@ -117,7 +117,7 @@ Turn off the switch to cancel a pending calculation and keep the manual placemen
 - L counts complete three-rhomb hexagons per ray, including the two in the original collar. Long and short cells follow Fibonacci order (long → long short, short → long).
 - Choose 2–10,000. L = 2 gives the original 70 rhombs. The default L = 8 gives 250. The preview shows at most 20 cells per ray, while the count and the finished patch use the full length.
 - The exterior has 30L + 10 editable rhombs. **Include filling** adds 10 for a rotation of the cartwheel word. All other words leave the hole open. The patch need not extend to an infinite tiling.
-- Zoom in to see individual tiles and decorations on very long worms. Press ⇧F to fit the entire board.
+- Enabled lines and arrows stay on as a patch grows. Zoom in to distinguish individual markings on very long worms. Press ⇧F to fit the entire board.
 
 ## Geometry
 
@@ -139,9 +139,9 @@ On these three boards, **Strict** checks whether every occupied sector at each v
 
 - **Ammann–Beenker** uses fitted edge arrows and the broad vertex key. See [Lê, Fig. 2](https://letu.math.gatech.edu/Papers/Local_Rules.pdf#page=7) and [Gähler, §3](https://d-nb.info/1034528165/34#page=3).
 - **Socolar** shows projection arrows. Edge arrows point outward in internal space. Each broad arrow points to the corner of the dual triangle nearest the window center in internal space. The historical Socolar vertex glyph remains unverified.
-- **Square–triangle** shows solid dots for complete stars and rings for incomplete ones. The other two boards also use these indicators where no common projection fits.
+- **Square–triangle** shows solid dots for complete stars and rings for incomplete ones. On this board these indicators track the current neighbors.
 
-An isolated square carries its A1 markings through eight 45° turns on Ammann–Beenker and twelve 30° turns on Socolar. A connected patch uses a shared grid. The square has two or three distinct footprints respectively for star and snapping tests.
+Ammann–Beenker squares and rhombs have eight 45° turns. Socolar squares, rhombs and hexagons have twelve 30° turns. Several angles can share a footprint. For example, rotating a Socolar hexagon by 60° restores the outline while turning the markings. Use **Tab** at an edge to cycle the available orientations.
 
 ### Boyle’s C4 and Boyle’s F4
 
@@ -152,7 +152,7 @@ Latham Boyle developed these two decorated tile sets after his joint work with P
 | C4 | Cut square, cut 45° rhomb, octagon | 45° |
 | F4 | Cut square, two triangle decorations, hexagon, one flippable dodecagon | 30° |
 
-- Snapping tries both faces of an asymmetric tile, including during a drag. **Flip** still chooses a face manually. Option suspends snapping. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
+- The brush offers both faces of an asymmetric tile. A dragged tile keeps its face unless you press **F**. Option suspends snapping. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
 - **M** shows the edge markings. Match the number and direction of arrows, and on F4 the edge colors too. Check every shared segment, including those with color alone.
 - New boards start with both line layers hidden. Select **Off**, **Red**, **Blue** or **Both** under **Markings**. Saved boards retain their layer choices. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors separately for each tiling in **Appearance**.
 - **Strict** checks both patterns across contacts and at occupied corners even when hidden. **Defect** allows broken lines. The checks are local and cannot guarantee an infinite continuation.
@@ -173,7 +173,7 @@ On Ammann–Beenker and Socolar, click the line name in **Markings** to choose t
 | [Ammann–Beenker, Fig. 11](https://arxiv.org/pdf/1608.08215#page=17) | 4 | 1/√2 and 1 |
 | [Ammann–Socolar, Fig. 28](https://arxiv.org/pdf/1608.08215#page=20) | 6 | (3 − √3)/2 and √3/2 |
 
-The default grids use the refinement in [Boyle and Steinhardt, §IV B](https://arxiv.org/abs/1608.08215). Penrose fits one projection phase per connected component and clips the grid at its boundaries and holes. Several phases can fit a finite patch. A new tile can therefore move some bars. If no common phase fits a component, the app leaves its bars off and reports the number of affected tiles. **Strict** still checks local vertex stars.
+The default grids use the refinement in [Boyle and Steinhardt, §IV B](https://arxiv.org/abs/1608.08215). Each tile keeps its own A1 lines and arrows. Hovering, adding or removing neighbors leaves them in place. A disagreement stays visible as a break at the seam, even when **Strict** accepts the local vertex stars. Examples and newly generated patches retain their initial projection where one exists. See [saved board compatibility](Docs/BoardCompatibility.md#fixed-tile-markings).
 
 The alternative octagonal [square diagonals](https://doi.org/10.1088/1674-1056/ac5981) continue along collinear edges. On Socolar, **Edge directions** colors the six edge axes. The separate Stampfli square–triangle board keeps this edge overlay. Its tiles do not correspond to the 12-fold A1 grid.
 
@@ -194,7 +194,7 @@ open Penrose.app
 
 - The independent geometry suite is an executable so it also runs on a Command Line Tools installation without XCTest.
 - Run `swift run -c release PenroseChecks --all-decapods` to compare first-round poses and interrupted chords for all 1,024 rim words at L = 2.
-- The debug UI check opens a temporary window, uses a separate in-memory document and saves app snapshots in `.build/`. It exercises the event handlers, matching rules, transformations and JSON round trips.
+- The debug UI check opens a temporary window, uses a separate in-memory document and saves app snapshots in `.build/`. It exercises the event handlers, matching rules, transformations and JSON round trips. It compares painted markings before and after joining tiles across all seven boards.
 - The build script makes a release bundle for the current Mac and verifies its ad-hoc signature. See the [release guide](RELEASING.md) for universal builds, GitHub Releases and optional Sparkle updates.
 - To regenerate the checked-in icon, run `swift Scripts/Icon.swift`.
 

@@ -20,19 +20,23 @@ struct ArrowFit {
         self.m = m
         self.n = n
         // Resolve singular directions with one infinitesimal translation
-        // for the entire component. Rotate that choice with a free square.
+        // for the entire component. Rotate that choice with a free tile.
         let r = Vertex.unit((order / 2 - 1) * turn, order: order).point
         shift = CGPoint(x: phase.x + 1e-11 * (r.x - 0.31 * r.y),
                         y: phase.y + 1e-11 * (r.y + 0.31 * r.x))
     }
 
+    // Internal embedding, ζ ↦ ζ³ or ζ⁵. Subtract the fit origin first.
+    static func internalPoint(_ vertex: Vertex) -> CGPoint {
+        let q = vertex.coefficients
+        let u = vertex.order == 8 ? Vertex(q[0], q[3], -q[2], q[1], order: 8)
+                                 : Vertex(q[0]+q[2], -q[1], -q[2], q[1]+q[3], order: 12)
+        return u.point
+    }
+
     func marks(_ ring: [Vertex]) -> [OriginalArrow] {
         let internalPoints = ring.map { vertex -> CGPoint in
-            let q = vertex.coefficients
-            // ζ ↦ ζ³ or ζ⁵. Evaluate only after subtracting the fit origin.
-            let u = vertex.order == 8 ? Vertex(q[0], q[3], -q[2], q[1], order: 8)
-                                     : Vertex(q[0]+q[2], -q[1], -q[2], q[1]+q[3], order: 12)
-            let p = u.point
+            let p = Self.internalPoint(vertex)
             return CGPoint(x: p.x + shift.x, y: p.y + shift.y)
         }
         return ring.indices.map { i in

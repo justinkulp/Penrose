@@ -23,7 +23,7 @@ extension GeometryTests {
         expect(centers == expected && cut.count == 25)
         expect(Patch(cut).mismatchedEdges.isEmpty && Patch(cut).mismatchedVertices.isEmpty)
         let recovered = try convert(cut)
-        expect(Set(recovered) == Set(rosette))
+        expect(Set(recovered.map(\.matchingPose)) == Set(rosette.map(\.matchingPose)))
 
         // The isolated square can keep any of its four starting corners.
         let shift = Vertex(1, -3, 2, 5, order: 8)

@@ -27,15 +27,15 @@ enum PatchOperation: String, Identifiable {
     func preview(_ input: [Tile], strict: Bool, steps: Int = 1) throws -> (tiles: [Tile], note: String?) {
         if self == .convert, let family = input.first?.kind.family, !family.isPenrose {
             let conversion = try BoyleConversion.convert(input, strict: strict)
-            return (conversion.tiles, conversion.note)
+            return (AmmannGrid.preservingFit(conversion.tiles), conversion.note)
         }
         let operation: TilingTransform
         switch self {
-        case .inflate: return (try Inflation.run(input, steps: steps), nil)
+        case .inflate: return (AmmannGrid.preservingFit(try Inflation.run(input, steps: steps)), nil)
         case .convert: operation = .convert
         case .scaled: operation = .scaled
         }
-        return (try operation.apply(to: input), nil)
+        return (AmmannGrid.preservingFit(try operation.apply(to: input)), nil)
     }
 }
 

@@ -16,7 +16,7 @@ extension GeometryTests {
             expect(HoleSolver.holes(in: rim.reversed()).first?.edges == hole.edges)
             if let word { expect(hole.word == word) }
             guard case .filled(let fill) = hole.solve(against: rim) else { expect(false); return }
-            // A geometric rim cannot identify the missing A1 square’s pose.
+            // A geometric rim cannot identify the missing tile’s A1 pose.
             expect(Set(fill.map(\.matchingPose)) == Set(missing.map(\.matchingPose)))
             var patch = rim
             for tile in fill {

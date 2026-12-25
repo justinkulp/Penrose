@@ -220,7 +220,7 @@ enum TileArt {
         guard scale > 0, let family = tiles.first?.kind.family else { return [] }
         let projected = family == .socolar || family == .octagonal
         let useA1 = refined && projected
-        let fit = projected && (marks || (bars && useA1)) ? grid ?? AmmannGrid(tiles).decorations : []
+        let fit = projected && (marks || (bars && useA1)) ? grid ?? AmmannGrid(placed: tiles).decorations : []
         let directions = family.order == 12 && !useA1 && !family.isBoyle
         var coverage = [Vertex: Int]()
         let fills = (0..<(family.isBoyle ? 7 : 3)).map { _ in CGMutablePath() }

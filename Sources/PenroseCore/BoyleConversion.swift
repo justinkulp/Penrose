@@ -66,14 +66,14 @@ public enum BoyleConversion {
             let pieces = faces + vertices.map { Tile(hub, at: $0) }
             try checkGeometry(pieces)
             var solver = Decorations(pieces)
-            // A common fit picks out the same handedness and directions
-            // displayed by M. Never require a global fit around a defect.
+            // Compute a common projection for the new board. Its arrows can
+            // differ from manually placed ones. Leave the source intact.
             var fitted = solver
             let guided = grid.map { fitted.useArrows(of: tiles, grid: $0) } ?? false
             let aligned = guided ? try fitted.solve() : nil
             if let aligned {
                 result = aligned
-                notes.append("One locally matching decoration follows the fitted arrows. Others may fit.")
+                notes.append("This decoration follows a common projection. It can differ from the arrows on your source tiles.")
             } else if let exact = try solver.solve() {
                 result = exact
                 if guided {
@@ -225,7 +225,7 @@ private struct Decorations {
         domains = poses.map { (1 << $0.count) - 1 }
     }
 
-    /// Prefer the displayed projection when a finite patch admits several
+    /// Prefer a common projection when a finite patch admits several
     /// markings. Leave unfitted components unconstrained. The usual seam
     /// propagation and the two independent line checks still run afterward.
     mutating func useArrows(of source: [Tile], grid: AmmannGrid) -> Bool {

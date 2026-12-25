@@ -95,7 +95,8 @@ public struct Patch: Sendable {
     }
 
     /// Glue an edge of the requested kind in reverse to the exposed edge,
-    /// putting the new tile on its right. Include all distinct decorations.
+    /// putting the new tile on its right. Include all distinct matching poses.
+    /// The brush can additionally cycle A1 decorations of the same footprint.
     public func placements(on edge: Edge, kind: Kind, strict: Bool) -> [Tile] {
         guard kind.family == family else { return [] }
         if let boyle { return boyle.placements(on: edge, kind: kind, strict: strict) }

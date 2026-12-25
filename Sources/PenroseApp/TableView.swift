@@ -63,9 +63,7 @@ struct CanvasHost: NSViewRepresentable {
         }
     }
     private(set) var stampPreview: PatchStamp.Placement?
-    private var stampGrid: (board: [AmmannGrid.Decoration], ghost: [AmmannGrid.Decoration])?
     private var verdict: Verdict = .legal
-    private var previewLines: (tile: Tile, index: Int?, board: [AmmannGrid.Decoration], ghost: AmmannGrid.Decoration)?
     private var liftedLines: [AmmannGrid.Decoration]?
 
     private struct Move {
@@ -149,7 +147,6 @@ struct CanvasHost: NSViewRepresentable {
         tileBounds = nil
         rhombIndex = RhombIndex(studio.tiles)
         lastFrame = nil
-        lastGrid = nil
         boardImage = nil
         resetInput()
         if refit { fit() } else { updateScrollbars() }
@@ -257,14 +254,12 @@ struct CanvasHost: NSViewRepresentable {
         groupMove = nil
         stamp = nil
         stampPreview = nil
-        stampGrid = nil
         preview = nil
         press = nil
         marquee = nil
         pointer = nil
         lifted = nil
         moving = nil
-        previewLines = nil
         liftedLines = nil
         hoverIndex = nil
         panning = false
@@ -294,9 +289,7 @@ struct CanvasHost: NSViewRepresentable {
         guard marquee == nil else { return }
         let previous = preview
         pointer = at
-        let priorDrop = stampPreview, priorGrid = stampGrid
         stampPreview = nil
-        stampGrid = nil
         preview = nil
         hoverIndex = nil
         let p = world(at)
@@ -322,21 +315,6 @@ struct CanvasHost: NSViewRepresentable {
                 let detail = verdict == .mismatch ? "Local mismatch" : label
                 let commit = groupMove == nil ? "Click to paste" : "Release to move"
                 status(detail + "  ·  \(studio.preferences.rotationKeys) to rotate  ·  " + commit + "  ·  Esc to cancel", error: verdict == .mismatch)
-                if drop.snapped && studio.document.needsProjection {
-                    // Fit exactly once per socket, in the same order as the final board.
-                    if let priorGrid, priorDrop?.tiles == drop.tiles {
-                        stampGrid = priorGrid
-                    } else if let groupMove {
-                        let future = groupMove.replacing(in: studio.tiles, with: drop.tiles)
-                        var lines = AmmannGrid(future).decorations
-                        let ghosts = groupMove.indices.map { lines[$0] }
-                        lines.remove(atOffsets: groupMove.indices)
-                        stampGrid = (lines, ghosts)
-                    } else {
-                        let lines = AmmannGrid(studio.tiles + drop.tiles).decorations
-                        stampGrid = (Array(lines.prefix(studio.tiles.count)), Array(lines.suffix(drop.tiles.count)))
-                    }
-                }
             }
             return
         }
@@ -377,7 +355,8 @@ struct CanvasHost: NSViewRepresentable {
                                kind: liftedTile?.kind ?? studio.brush, turn: moving?.turn ?? studio.turn,
                                mirrored: moving?.mirrored ?? studio.brushMirrored,
                                strict: studio.document.strict, dragging: moving != nil,
-                               free: holdingOption || overTile, fitCache: rhombIndex == nil ? fitCache : nil)
+                               free: holdingOption || overTile, fitCache: rhombIndex == nil ? fitCache : nil,
+                               lifted: liftedTile)
         if preserve, proposal.edge == previous?.edge, let tile = previous?.tile,
            let i = proposal.choices.firstIndex(of: tile) {
             proposal.index = i
@@ -391,28 +370,17 @@ struct CanvasHost: NSViewRepresentable {
         describe(local)
     }
 
-    // A new contact can resolve an ambiguous phase. Preview the same
-    // connected patch, in the same order, as a click would commit.
-    private func fitPreview(_ tile: Tile) {
-        let index = moving?.index
-        if previewLines?.tile == tile && previewLines?.index == index { return }
-        var patch = studio.tiles
-        if let index { patch[index] = tile } else { patch.append(tile) }
-        var pieces = AmmannGrid(patch).decorations
-        let ghost = pieces.remove(at: index ?? (pieces.count - 1))
-        previewLines = (tile, index, pieces, ghost)
-    }
-
-    private func visibleGrid() -> [AmmannGrid.Decoration]? {
-        guard studio.document.needsProjection else { return nil }
-        if let stampGrid { return stampGrid.board }
-        if let proposal = preview, proposal.edge != nil, let tile = proposal.tile, allowed {
-            fitPreview(tile)
-            if let lines = previewLines, !lines.ghost.isEmpty { return lines.board }
-        }
-        guard let rest = groupMove?.rest ?? moving?.rest else { return studio.fittedGrid?.decorations }
-        if liftedLines == nil { liftedLines = AmmannGrid(rest).decorations }
-        return liftedLines
+    // Hover never supplies the board artwork. When a selection is lifted,
+    // omit just those tiles from the same immutable per-tile decorations.
+    func visibleGrid() -> [AmmannGrid.Decoration]? {
+        guard let pieces = studio.placedGrid?.decorations else { return nil }
+        guard groupMove != nil || moving != nil else { return pieces }
+        if let liftedLines { return liftedLines }
+        var rest = pieces
+        if let groupMove { rest.remove(atOffsets: groupMove.indices) }
+        else if let moving { rest.remove(at: moving.index) }
+        liftedLines = rest
+        return rest
     }
 
     private func describe(_ local: Patch? = nil) {
@@ -444,15 +412,9 @@ struct CanvasHost: NSViewRepresentable {
         if verdict == .blocked {
             status("Overlap or partial edge  ·  Move to a clear spot", error: true)
         } else if verdict == .mismatch {
-            status(allowed ? "Local mismatch  ·  Click to place  ·  \(cycleKeys)" : "Incompatible in Strict mode", error: true)
+            let action = moving == nil ? "Click to place  ·  \(cycleKeys)" : "Release to drop"
+            status(allowed ? "Local mismatch  ·  " + action : "Incompatible in Strict mode", error: true)
         } else if proposal.edge != nil {
-            if studio.document.needsProjection {
-                fitPreview(tile)
-                if previewLines?.ghost.isEmpty == true {
-                    status("Local fit  ·  No common Ammann grid", error: true)
-                    return
-                }
-            }
             let n = proposal.choices.count
             let tip = studio.needsTip(.cycle) ? "  ·  " + cycleKeys + " to switch" : ""
             if moving == nil, studio.document.strict, let edge = proposal.edge,
@@ -462,17 +424,15 @@ struct CanvasHost: NSViewRepresentable {
                 } else {
                     status("Fits locally but breaks an extended line  ·  Click to place anyway", error: true)
                 }
-            } else if let moving, tile.kind.canMirror {
-                let switched = moving.mirrored != tile.mirrored
-                let action = switched ? "Flipped to fit" : tile.poseTitle
-                status(action + "  ·  Release to drop" + (n > 1 ? "  ·  \(nextKey) to switch" : ""))
+            } else if moving != nil {
+                status(tile.poseTitle + "  ·  Release to drop  ·  " + studio.preferences.rotationKeys + " to rotate")
             } else if n == 1 {
                 status("\(tile.poseTitle)  ·  Only local fit")
             } else if studio.document.strict && n <= 4 {
                 let names = choiceLabels(proposal).joined(separator: " or ")
                 status(names + tip)
             } else {
-                status("\(tile.poseTitle)  ·  \(proposal.index + 1) of \(n)" + tip)
+                status("\(choiceLabel(tile, in: proposal))  ·  \(proposal.index + 1) of \(n)" + tip)
             }
         } else if studio.selected != nil && moving == nil {
             status("\(studio.preferences.rotationKeys) rotates selected tile  ·  Esc clears selection")
@@ -491,8 +451,7 @@ struct CanvasHost: NSViewRepresentable {
         needsDisplay = true
     }
 
-    // Keep a drag's requested face separate from the brush. Snapping can
-    // still pick the other face if the requested one would break a seam.
+    // Flip a lifted tile only in response to an explicit command.
     func flipMovingTile() -> Bool {
         guard let move = moving else { return false }
         if studio.tiles[move.index].kind.canMirror {
@@ -537,7 +496,6 @@ struct CanvasHost: NSViewRepresentable {
             pointer = nil
             hoverIndex = nil
             stampPreview = nil
-            stampGrid = nil
             preview = nil
             status()
             needsDisplay = true
@@ -630,7 +588,6 @@ struct CanvasHost: NSViewRepresentable {
                 groupMove = nil
                 stamp = nil
                 stampPreview = nil
-                stampGrid = nil
             }
             if moving != nil { fitCache.reset() }
             if stamp == nil { studio.clusterIndicator.clearActive() }
@@ -720,7 +677,7 @@ struct CanvasHost: NSViewRepresentable {
             // Translate the camera with it so the drop stays under the cursor.
             focus = focus - tile.origin.point.applying(turn)
             automaticFit = false
-            studio.placeByHand(Tile(tile.kind, turn: tile.turn, mirrored: tile.mirrored))
+            studio.placeByHand(tile.translated(by: .zero - tile.origin))
         } else {
             studio.placeByHand(tile, mismatch: verdict == .mismatch)
         }
@@ -909,7 +866,6 @@ struct CanvasHost: NSViewRepresentable {
         case 49:
             space = true
             stampPreview = nil
-            stampGrid = nil
             preview = nil
             needsDisplay = true
         case 51, 117:
@@ -1012,18 +968,22 @@ struct CanvasHost: NSViewRepresentable {
 
     // Name the fits right at the cursor. The pill slides to the other side
     // of the edge when necessary to keep the preview visible.
-    private func choiceLabels(_ proposal: Preview) -> [String] {
-        proposal.choices.map { tile in
-            let repeated = proposal.choices.contains { $0.kind == tile.kind && $0.mirrored == tile.mirrored && $0.turn != tile.turn }
-            return tile.poseTitle + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
+    private func choiceLabel(_ tile: Tile, in proposal: Preview) -> String {
+        let repeated = proposal.choices.contains {
+            $0.kind == tile.kind && $0.mirrored == tile.mirrored && $0.turn != tile.turn
         }
+        return tile.poseTitle + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
+    }
+
+    private func choiceLabels(_ proposal: Preview) -> [String] {
+        proposal.choices.map { choiceLabel($0, in: proposal) }
     }
 
     private func drawChoices(at p: CGPoint, _ proposal: Preview) {
         let labels: [String]
         if let tile = proposal.tile {
             labels = studio.document.strict && proposal.choices.count <= 4 ? choiceLabels(proposal) :
-                ["\(tile.poseTitle)   \(proposal.index + 1) / \(proposal.choices.count)"]
+                ["\(choiceLabel(tile, in: proposal))   \(proposal.index + 1) / \(proposal.choices.count)"]
         } else {
             labels = ["No fit"]
         }
@@ -1068,7 +1028,6 @@ struct CanvasHost: NSViewRepresentable {
         let liftedGroup: IndexSet?
     }
     private var lastFrame: BoardFrame?
-    private var lastGrid: [AmmannGrid.Decoration]?
     private var boardImage: CGImage?
     #if DEBUG
     var cachedPixelSize: CGSize? {
@@ -1100,8 +1059,8 @@ struct CanvasHost: NSViewRepresentable {
                 let area = bounds.insetBy(dx: -2.1 * scale, dy: -2.1 * scale)
                 let rotation = turn
                 tiles = tiles.filter { area.contains(anchor + $0.origin.point.applying(rotation) * scale) }
-                if scale * density < 1 {
-                    // Keep long worms visible when individual tiles are subpixel.
+                // A pixel-only overview cannot represent enabled tile markings.
+                if scale * density < 1 && !key.bars && !key.marks {
                     var pixels = Set<SIMD2<Int>>()
                     for tile in tiles {
                         let p = (anchor + tile.origin.point.applying(rotation) * scale) * density
@@ -1116,16 +1075,14 @@ struct CanvasHost: NSViewRepresentable {
             c.translateBy(x: anchor.x, y: anchor.y)
             c.scaleBy(x: scale, y: scale)
             c.rotate(by: angle)
-            let detail = !large || scale * density >= 6
-            TileArt.draw(tiles, in: c, scale: scale, marks: detail && key.marks, bars: detail && key.bars,
+            TileArt.draw(tiles, in: c, scale: scale, marks: key.marks, bars: key.bars,
                          style: key.style, refined: key.refined, grid: lines,
                          redBars: key.red, blueBars: key.blue, cheer: key.cheer && (!large || scale * density >= 16))
         }
         // Bypass the bitmap during continuous pan, zoom and resize.
-        // A different snapped tile can leave every fitted line and arrow unchanged.
-        guard key == lastFrame, lines == lastGrid else {
+        // Edits invalidate lastFrame. Pointer previews cannot change board ink.
+        guard key == lastFrame else {
             lastFrame = key
-            lastGrid = lines
             boardImage = nil
             paint(context)
             return
@@ -1336,7 +1293,7 @@ struct CanvasHost: NSViewRepresentable {
         }
         if let drop = stampPreview {
             stampArtwork.draw(drop, in: c, scale: scale, angle: angle, style: studio.preferences.style,
-                              flags: flags, grid: stampGrid?.ghost, cheer: studio.preferences.cheerEnabled,
+                              flags: flags, cheer: studio.preferences.cheerEnabled,
                               allowed: allowed, good: good, red: red)
         }
         if let proposal = preview {
@@ -1347,10 +1304,8 @@ struct CanvasHost: NSViewRepresentable {
                 let pad = max(0.2, 4 / scale)
                 c.clip(to: tile.path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad))
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                let ghost: [AmmannGrid.Decoration]? = lines != nil && proposal.edge != nil
-                    ? (allowed ? previewLines.map { [$0.ghost] } : []) : nil
                 TileArt.draw([tile], in: c, scale: scale, marks: flags.marks, bars: flags.bars,
-                             style: studio.preferences.style, refined: flags.refined, grid: ghost,
+                             style: studio.preferences.style, refined: flags.refined,
                              redBars: flags.redBars, blueBars: flags.blueBars, cheer: studio.preferences.cheerEnabled)
                 c.endTransparencyLayer()
                 c.restoreGState()

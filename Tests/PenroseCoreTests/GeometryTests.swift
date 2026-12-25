@@ -36,7 +36,8 @@ final class GeometryTests {
         try suite.cartwheelFillings()
         try suite.otherChecks()
         try suite.ammannChecks()
-        try suite.octagonalSquareChecks()
+        try suite.ammannRotationChecks()
+        try suite.fixedMarkingChecks()
         suite.newHoleChecks()
         print("Passed \(suite.count) geometry checks.")
     }

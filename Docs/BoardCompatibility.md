@@ -22,6 +22,14 @@ The two F4 vertex names in format 3 now load as opposite faces of a single tile.
 
 Socolar squares use the existing turn field for all twelve orientations. Earlier versions can discard the extra marking orientation when saving again. A conversion replaces the destination board in the current tab. Duplicate the tab first to keep both original boards.
 
+## Fixed tile markings
+
+Penrose 0.9.4 retains formats 1–3. A workspace with `fixedA1` set to true stores each Ammann–Beenker and Socolar tile’s turn and, when needed, its local projection in `a1`. A tile without `a1` uses its ordinary rotated markings. Reopening the file preserves any discontinuities between tiles.
+
+Older files did not store the projected markings. When reading one, Penrose reconstructs the previous projection once per connected component and keeps that result with each tile. Where no shared projection existed, each tile gets its own visible markings. The original file stays untouched until you save.
+
+Earlier app versions may discard these fields and reduce the turns on hexagons and rhombs when saving again. Penrose 0.9.3 and 0.9.4 share the same tab session. Save a separate 0.9.4 file before switching back.
+
 ## Proposal for review
 
 Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.

@@ -13,6 +13,7 @@ import PenroseCore
     runInspectionChecks()
     checkSpeciesColors()
     checkOctagonalOutlines()
+    checkConnectedDecorations()
     func require(_ result: Bool, _ name: String) {
         if !result { fputs("Failed: \(name)\n", stderr); exit(1) }
         print("✓ " + name)
@@ -398,7 +399,29 @@ import PenroseCore
         let usesA1 = family == .octagonal || family == .socolar
         require(studio.document.refined == usesA1, "Line default · " + family.title)
         if usesA1 {
-            require(studio.displayedGrid?.unresolvedCount == 0, "Grid fits · " + family.title)
+            require(studio.displayedGrid?.decorations.allSatisfy { !$0.segments.isEmpty } == true,
+                    "Every sample tile has markings · " + family.title)
+            do {
+                var raw = Workspace()
+                raw.family = family
+                raw.tiles = OtherTilings.example(family)
+                var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(raw)) as! [String: Any]
+                json.removeValue(forKey: "fixedA1")
+                let legacy = try Workspace.read(JSONSerialization.data(withJSONObject: json))
+                let reopened = try Workspace.read(JSONEncoder().encode(legacy))
+                require(legacy.tiles == sample && reopened == legacy && raw.tiles != sample,
+                        "Register a legacy projection exactly once · " + family.title)
+                let source = sample[0]
+                let stencil = PatchStamp([source], family: family, board: [], patch: Patch([]))!
+                let pasted = stencil.placement(at: .zero, scale: 100, free: true).tiles[0]
+                require(pasted == source.translated(by: pasted.origin - source.origin),
+                        "Free paste preserves a sample tile’s markings · " + family.title)
+                let rest = Patch(Array(sample.dropFirst()))
+                let lifted = Preview(point: source.center, scale: 100, patch: rest, kind: source.kind,
+                                     turn: source.turn, strict: true, dragging: true, free: false, lifted: pasted)
+                require(lifted.tile == source && lifted.edge != nil,
+                        "Snap restores the exact registered tile · " + family.title)
+            } catch { require(false, "Read legacy markings · \(error)") }
             let style = studio.preferences.style
             func ink(_ refined: Bool, _ bars: Bool) -> [TileArt.Layer] {
                 TileArt.layers(sample, scale: 100, marks: false, bars: bars, style: style, refined: refined)
@@ -484,6 +507,45 @@ import PenroseCore
                 require(snap.tile?.turn == step && snap.tile?.matchingPose == patch.placements(
                         on: e, kind: kind, strict: true).first, "Square snap preserves its decorated turn")
             }
+
+            // Carry a noncanonical square from empty space to an occupied
+            // patch. Verify the board layer during hover, lift and drop.
+            studio.choose(kind)
+            let hub = Tile(neighbor)
+            let base = Patch([hub]).placements(on: hub.edges[0], kind: kind, strict: true)[0]
+            let joined = Tile(kind, at: base.vertices[3], turn: base.turn + 3 * quarter)
+            let loose = joined.translated(by: Vertex(3, 0, 0, 0, order: family.order))
+            studio.edit([hub, loose], fit: true)
+            let before = AmmannGrid(placed: [hub, loose]).decorations
+            let after = AmmannGrid(placed: [hub, joined]).decorations
+            canvas.mouseMoved(with: event(.mouseMoved, point(joined)))
+            require(canvas.visibleGrid() == before && canvas.preview?.edge != nil, "Hover leaves placed markings intact")
+            canvas.mouseDown(with: event(.leftMouseDown, point(loose)))
+            canvas.mouseDragged(with: event(.leftMouseDragged, point(joined)))
+            require(canvas.preview?.tile == joined && canvas.visibleGrid() == [before[0]], "A lifted square keeps its chosen turn")
+            canvas.mouseUp(with: event(.leftMouseUp, point(joined)))
+            require(studio.tiles == [hub, joined] && canvas.visibleGrid() == after && after[0] == before[0],
+                    "Drop preserves both tiles · " + family.title)
+            studio.undo()
+            require(studio.tiles == [hub, loose] && canvas.visibleGrid() == before, "Undo restores both poses")
+            studio.redo()
+            let reopened = try? Workspace.read(JSONEncoder().encode(studio.document))
+            require(reopened?.tiles == [hub, joined] && canvas.visibleGrid() == after,
+                    "Redo and reopen preserve a manually chosen seam · " + family.title)
+            studio.remove(0)
+            require(canvas.visibleGrid() == [after[1]], "Removing a neighbor keeps the remaining markings")
+
+            let strip = (0..<(family == .octagonal ? 3 : 2)).map {
+                Tile(kind, at: Vertex($0, 0, 0, 0, order: family.order))
+            }
+            studio.set(\.strict, false)
+            studio.edit(Array(strip.dropLast()), fit: true)
+            let last = strip.last!
+            click(point(last))
+            let ink = strip.map { AmmannGrid(placed: [$0]).decorations[0] }
+            require(studio.tiles == strip && canvas.visibleGrid() == ink && AmmannGrid(strip).unresolvedCount > 0,
+                    "All bars survive a seam without a common projection · " + family.title)
+            studio.set(\.strict, true)
         }
         if family.isBoyle {
             // Withhold a mirrored tile from the canonical sample. Move
@@ -496,7 +558,12 @@ import PenroseCore
                 let before = rest + [loose]
                 studio.edit(before, fit: true)
                 drag(point(loose), point(target))
-                require(studio.tiles == rest + [target], "Drag automatically flips into a strict gap · " + target.kind.title)
+                require(studio.tiles == before, "Strict returns the original tile when its face cannot fit · " + target.kind.title)
+                canvas.mouseDown(with: event(.leftMouseDown, point(loose)))
+                canvas.mouseDragged(with: event(.leftMouseDragged, point(target)))
+                key("f", code: 3)
+                canvas.mouseUp(with: event(.leftMouseUp, point(target)))
+                require(studio.tiles == rest + [target], "Explicit flip fits the gap · " + target.kind.title)
                 studio.undo()
                 require(studio.tiles == before, "Undo restores the original face and position")
             }
@@ -896,6 +963,25 @@ import PenroseCore
         require(raster() != original, "Removing a tile invalidates the cached artwork")
         studio.undo()
         require(raster() == original, "Undo restores the exact board image")
+
+        // A distant addition crosses the large-board rendering threshold.
+        // At a fixed camera it must not change any pixel of the existing patch.
+        let marks = studio.document.marks
+        let patch = Array(long.tiles().prefix(500))
+        studio.edit(patch, fit: true)
+        studio.set(\.bars, true)
+        studio.set(\.marks, true)
+        for scale: CGFloat in [5, 0.75] {
+            canvas.zoom(by: scale / canvas.scale)
+            let before = raster()
+            studio.place([Tile(.thick, at: Vertex(10_000, 0, 0, 0))])
+            require(studio.tiles.starts(with: patch) && raster() == before && raster() == before,
+                    "Tile 501 preserves the visible lines and arrows at scale \(scale)")
+            studio.undo()
+        }
+        studio.undo()
+        studio.set(\.marks, marks)
+        studio.set(\.bars, lines)
     }
     do {
         let extended = Decapod.exterior(word, wormLength: 150)

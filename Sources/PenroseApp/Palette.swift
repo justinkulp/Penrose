@@ -135,19 +135,14 @@ struct Palette: View {
                 } else {
                     if doc.family == .octagonal {
                         flag("Edge & vertex arrows", flag: \.marks, key: .marks)
-                            .help("Fit Ammann’s edge arrows and vertex keys. Strict still checks vertex stars.")
+                            .help("Arrows and vertex keys stay with each tile. Strict still checks vertex stars.")
                     } else if doc.family == .socolar {
                         flag("Projection arrows", flag: \.marks, key: .marks)
-                            .help("Edges follow the projection. Vertex arrows point to the sink of the dual F4 triangle. Strict still checks vertex stars.")
+                            .help("Arrows stay with each tile. Vertex arrows point to the sink of the dual F4 triangle. Strict still checks vertex stars.")
                     } else {
                         flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: .marks)
                     }
                     flag(lineTitle, flag: \.bars, key: .lines)
-                }
-                if let grid = studio.fittedGrid, grid.unresolvedCount > 0 {
-                    Label("No grid for \(grid.unresolvedCount) tiles", systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(Color.warning)
-                        .help("This component does not fit a single projection window. Dots show vertex stars instead. Locally legal moves are still allowed.")
                 }
             }
             Spacer(minLength: doc.family.isBoyle ? 6 : 10)
@@ -228,7 +223,7 @@ struct Palette: View {
 
     private var matchingHint: String {
         if !doc.strict { return "Conflicts are allowed and highlighted in red." }
-        if doc.family.isBoyle { return "Both patterns must match. Snapping tries both faces." }
+        if doc.family.isBoyle { return "Both patterns must match. The brush offers both faces." }
         return doc.family.isPenrose ? "New tiles must match every contact." : "Each corner must fit an allowed vertex star."
     }
 
@@ -318,7 +313,7 @@ struct Palette: View {
             Text(lineTitle).font(.system(size: 13))
         }
         .menuStyle(.borderlessButton).fixedSize()
-        .help("Choose the Boyle–Steinhardt A1 grid or " + alternative.lowercased())
+        .help("Choose fixed Boyle–Steinhardt A1 markings or " + alternative.lowercased())
     }
 
     private var lineLayers: some View {

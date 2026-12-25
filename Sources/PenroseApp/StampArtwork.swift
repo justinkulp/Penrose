@@ -17,7 +17,7 @@ import PenroseCore
     private var relativeBounds = CGRect.null
 
     func draw(_ drop: PatchStamp.Placement, in c: CGContext, scale: CGFloat, angle: CGFloat,
-              style: TileStyle, flags: Workspace, grid: [AmmannGrid.Decoration]?,
+              style: TileStyle, flags: Workspace,
               cheer: Bool, allowed: Bool, good: NSColor, red: NSColor) {
         guard let first = drop.tiles.first, scale > 0 else { return }
         let outline = drop.verdict == .legal ? good : red
@@ -27,7 +27,7 @@ import PenroseCore
             target.setAlpha(allowed ? 0.56 : 0.26)
             target.beginTransparencyLayer(auxiliaryInfo: nil)
             TileArt.draw(drop.tiles, in: target, scale: scale, marks: flags.marks, bars: flags.bars,
-                         style: style, refined: flags.refined, grid: grid, redBars: flags.redBars,
+                         style: style, refined: flags.refined, redBars: flags.redBars,
                          blueBars: flags.blueBars, cheer: cheer)
             target.endTransparencyLayer()
             target.setAlpha(1)
@@ -61,7 +61,7 @@ import PenroseCore
         let frame = Frame(scale: scale, pixelsPerUnit: pixelsPerUnit, angle: angle, style: style,
                           marks: flags.marks, bars: flags.bars, redBars: flags.redBars, blueBars: flags.blueBars,
                           refined: flags.refined, cheer: cheer, allowed: allowed, verdict: drop.verdict,
-                          outline: outline, snappedOrigin: drop.snapped || grid != nil ? first.origin : nil)
+                          outline: outline, snappedOrigin: drop.snapped ? first.origin : nil)
         if cache?.frame != frame {
             cache = nil
             if relativeBounds.isNull {

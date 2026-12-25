@@ -25,6 +25,9 @@ struct Workspace: Codable, Equatable {
     // Missing boards in pre-0.6 files receive a starter patch on first use.
     var octagonal: [Tile]?
     var socolar: [Tile]?
+    // A nil tile registration now means a free tile, even in a connected
+    // patch. Only old files used the entire patch to determine its marks.
+    private var fixedA1: Bool? = true
     var squareTriangle: [Tile]?
     var boyleC4: [Tile]?
     var boyleF4: [Tile]?
@@ -36,7 +39,7 @@ struct Workspace: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case version, family, rhombs, kites, octagonal, socolar, squareTriangle
         case boyleC4, boyleF4, strict, marks, standardBars = "bars"
-        case octagonalA1, socolarA1, c4Lines, f4Lines
+        case octagonalA1, socolarA1, c4Lines, f4Lines, fixedA1
     }
 
     private struct Lines: Codable, Equatable {
@@ -141,13 +144,18 @@ struct Workspace: Codable, Equatable {
     }
 
     func validated() throws -> Workspace {
-        let doc = self
+        var doc = self
         guard (1...3).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
         for family in Family.allCases {
             guard let list = doc.board(family) else { continue }
             guard TileNeighborhood().check(list, family: family) != .blocked else {
                 throw CocoaError(.fileReadCorruptFile)
             }
+        }
+        if doc.fixedA1 != true {
+            doc.octagonal = doc.octagonal.map { AmmannGrid.preservingFit($0, legacy: true) }
+            doc.socolar = doc.socolar.map { AmmannGrid.preservingFit($0, legacy: true) }
+            doc.fixedA1 = true
         }
         return doc
     }
@@ -249,6 +257,7 @@ struct Workspace: Codable, Equatable {
         analysis = nil
         guard enabled else { return }
         let input = tiles
+        let revision = boardRevision
         let cascade = isAutoCompleting
         if input.count < 64 && !cascade {
             analysis = BoundaryAnalysis(input, extrapolating: method)
@@ -266,23 +275,23 @@ struct Workspace: Codable, Equatable {
                 rounds += 1
                 report = BoundaryAnalysis(board, extrapolating: method)
             }
-            return (board, report)
+            return (board.dropFirst(input.count), report)
         }
         analysisTask = Task { [weak self] in
-            let result = await withTaskCancellationHandler {
+            let (additions, report) = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let self else { return }
-            // The initiating placement already recorded the undo state. Publish all
-            // rounds together, preserving display changes and the pasted selection.
-            if result.0.count > input.count {
-                self.document.tiles = result.0
-                self.preferences.lifetime.checkComposition(result.0)
+            guard !Task.isCancelled, let self, self.boardRevision == revision else { return }
+            // A completion can only append to the board it examined. The
+            // initiating placement already recorded the undo state.
+            if !additions.isEmpty {
+                self.document.tiles.append(contentsOf: additions)
+                self.preferences.lifetime.checkComposition(self.tiles)
                 self.reloadCanvas(fit: false)
             }
-            self.completionPaused = cascade && result.1.canPlace
+            self.completionPaused = cascade && report.canPlace
             self.isAutoCompleting = false
-            self.analysis = result.1
+            self.analysis = report
         }
     }
 
@@ -343,11 +352,11 @@ struct Workspace: Codable, Equatable {
     var tiles: [Tile] { document.tiles }
     private var savedGrid: AmmannGrid?
     var displayedGrid: AmmannGrid? {
-        document.bars && document.refined ? fittedGrid : nil
+        document.bars && document.refined ? placedGrid : nil
     }
-    var fittedGrid: AmmannGrid? {
+    var placedGrid: AmmannGrid? {
         guard document.needsProjection else { return nil }
-        if savedGrid == nil { savedGrid = AmmannGrid(tiles) }
+        if savedGrid == nil { savedGrid = AmmannGrid(placed: tiles) }
         return savedGrid
     }
     var selected: Tile? {
@@ -469,7 +478,7 @@ struct Workspace: Codable, Equatable {
         var state = document
         state.family = family
         if state.board(family) == nil {
-            state.tiles = OtherTilings.example(family)
+            state.tiles = AmmannGrid.preservingFit(OtherTilings.example(family))
             // Existing v3 boards with no layer keys still open with both patterns.
             if family.isBoyle { state.bars = false }
         }
@@ -481,7 +490,7 @@ struct Workspace: Codable, Equatable {
         if example != nil { learned(.examples) }
         use(.place)
         choose(family.kinds[0])
-        edit(example?.tiles(family) ?? [], fit: true)
+        edit(AmmannGrid.preservingFit(example?.tiles(family) ?? []), fit: true)
         canvas?.fit()
     }
 
