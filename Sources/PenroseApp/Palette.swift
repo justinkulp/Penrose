@@ -1,7 +1,7 @@
 import SwiftUI
 import PenroseCore
 
-struct Miniature: View {
+struct Miniature: View, Equatable {
     let tiles: [Tile]
     var angle: Double = 18
     var normalized = false
@@ -32,6 +32,8 @@ struct Miniature: View {
                 }
                 return
             }
+            // Keep the fills visible in a dense clipboard thumbnail.
+            let stroke = min(size.width < 40 ? 1 : 1.4, max(0.25, factor * 0.25))
             for (i, ring) in points.enumerated() {
                 var path = Path()
                 path.addLines(ring.map { p in
@@ -40,7 +42,7 @@ struct Miniature: View {
                 })
                 path.closeSubpath()
                 c.fill(path, with: .color(Color(nsColor: style.color(tiles[i].kind))))
-                c.stroke(path, with: .color(.ink), style: StrokeStyle(lineWidth: size.width < 40 ? 1 : 1.4, lineJoin: .round))
+                c.stroke(path, with: .color(.ink), style: StrokeStyle(lineWidth: stroke, lineJoin: .round))
             }
         }
         .accessibilityHidden(true)
@@ -126,21 +128,21 @@ struct Palette: View {
                     .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             rule
-            section("Markings", accessory: { AppearanceLink(preferences: studio.preferences) }) {
+            section("Markings", accessory: { AppearanceLink(preferences: studio.preferences, family: doc.family) }) {
                 if doc.family.isBoyle {
-                    flag(doc.family == .boyleC4 ? "Edge arrows" : "Edge markings", flag: \.marks, key: "M")
+                    flag(doc.family == .boyleC4 ? "Edge arrows" : "Edge markings", flag: \.marks, key: .marks)
                     lineLayers
                 } else {
                     if doc.family == .octagonal {
-                        flag("Edge & vertex arrows", flag: \.marks, key: "M")
+                        flag("Edge & vertex arrows", flag: \.marks, key: .marks)
                             .help("Fit Ammann’s edge arrows and vertex keys. Strict still checks vertex stars.")
                     } else if doc.family == .socolar {
-                        flag("Projection arrows", flag: \.marks, key: "M")
+                        flag("Projection arrows", flag: \.marks, key: .marks)
                             .help("Edges follow the projection. Vertex arrows point to the sink of the dual F4 triangle. Strict still checks vertex stars.")
                     } else {
-                        flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: "M")
+                        flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: .marks)
                     }
-                    flag(lineTitle, flag: \.bars, key: "A")
+                    flag(lineTitle, flag: \.bars, key: .lines)
                 }
                 if let grid = studio.fittedGrid, grid.unresolvedCount > 0 {
                     Label("No grid for \(grid.unresolvedCount) tiles", systemImage: "exclamationmark.triangle")
@@ -159,7 +161,7 @@ struct Palette: View {
                 .menuStyle(.borderlessButton)
                 .padding(.horizontal, 11).frame(maxWidth: .infinity).frame(height: 33)
                 .background(Color.mist, in: RoundedRectangle(cornerRadius: 8))
-                IconButton("trash", "Clear this board  ⌘N") { studio.start(nil) }
+                IconButton("trash", "Clear this board") { studio.start(nil) }
                     .frame(width: 35, height: 32)
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.rule))
                     .disabled(studio.tiles.isEmpty)
@@ -188,7 +190,7 @@ struct Palette: View {
                             Image(systemName: "arrow.left.and.right")
                         }
                         Text("Flip").fixedSize()
-                        shortcut("F")
+                        shortcut(studio.preferences.controls.label(.flip))
                     }
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 4).frame(height: 26)
@@ -200,7 +202,7 @@ struct Palette: View {
                 .opacity(studio.canFlip ? 1 : 0.45)
                 .accessibilityLabel("Flip")
                 .accessibilityAddTraits(studio.isFlipped ? .isSelected : [])
-                .help(studio.canFlip ? "Flip markings  F" : "This tile has no separate mirror image")
+                .help(studio.canFlip ? "Flip markings  \(studio.preferences.controls.label(.flip))" : "This tile has no separate mirror image")
             }
         }
         .padding(.horizontal, 3).frame(height: 32)
@@ -262,7 +264,7 @@ struct Palette: View {
     private func choice(_ kind: Kind) -> some View {
         let active = studio.brush == kind && studio.tool == .place
         let compact = kind.family.isBoyle
-        let number = String((studio.family.kinds.firstIndex(of: kind) ?? 0) + 1)
+        let number = studio.preferences.controls.label(ControlAction.tileKeys[studio.family.kinds.firstIndex(of: kind) ?? 0])
         let name = kind == .f4Dodecagon ? "\(kind.title) (dodecagon)" : kind.title
         return Button { studio.choose(kind) } label: {
             VStack(spacing: 3) {
@@ -274,6 +276,7 @@ struct Palette: View {
                           redBars: compact && studio.document.redBars,
                           blueBars: compact && studio.document.blueBars,
                           edgeMarks: (compact || doc.needsProjection) && studio.document.marks)
+                    .equatable()
                     .frame(height: compact ? 34 : 72)
                     .padding(.horizontal, compact ? 10 : (studio.family == .socolar ? 6 : 0))
                 Text(kind.title).font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
@@ -325,15 +328,15 @@ struct Palette: View {
             HStack {
                 Text("Ammann lines").font(.system(size: 13))
                 Spacer()
-                shortcut("A")
+                shortcut(studio.preferences.controls.label(.lines))
             }
             Segment(options: ["Off", "Red", "Blue", "Both"], selected: selection, swatches: [
-                1: style.monochromeBars ? .black : Color(nsColor: style.barColor(red: true)),
-                2: style.monochromeBars ? .black : Color(nsColor: style.barColor(red: false))
+                1: style.isMonochrome(doc.family) ? .black : Color(nsColor: style.lineColor(0, for: doc.family)),
+                2: style.isMonochrome(doc.family) ? .black : Color(nsColor: style.lineColor(1, for: doc.family))
             ]) { i in
                 studio.showPatterns(red: i == 1 || i == 3, blue: i >= 2)
             }
-            .help("A toggles lines. Strict mode always checks both patterns.")
+            .help("\(studio.preferences.controls.label(.lines)) toggles lines. Strict mode always checks both patterns.")
         }
     }
 
@@ -341,9 +344,10 @@ struct Palette: View {
         if studio.preferences.showShortcutLabels { ShortcutBadge(key: key) }
     }
 
-    private func flag(_ title: String, flag: WritableKeyPath<Workspace, Bool>, key: String) -> some View {
-        HStack(spacing: 7) {
-            if key == "A" && (doc.family == .octagonal || doc.family == .socolar) {
+    private func flag(_ title: String, flag: WritableKeyPath<Workspace, Bool>, key action: ControlAction) -> some View {
+        let key = studio.preferences.controls.label(action)
+        return HStack(spacing: 7) {
+            if action == .lines && (doc.family == .octagonal || doc.family == .socolar) {
                 lineMenu
             } else {
                 Text(title).font(.system(size: 13))
@@ -366,7 +370,9 @@ struct Palette: View {
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Spacer()
                 if n > 0 {
-                    Label(conflicts ? "Defects" : (studio.inference == .exterior ? "Arrows agree" : "All matched"),
+                    let matched = studio.inference == .exterior ? "Arrows agree" : "All matched"
+                    let status = studio.analysis?.lineConflict == true ? "Local match" : matched
+                    Label(conflicts ? "Defects" : status,
                           systemImage: conflicts ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(conflicts ? Color.warning : Color.pine)

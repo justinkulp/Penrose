@@ -5,6 +5,7 @@ struct HolePane: View {
     @ObservedObject var studio: Studio
     @Environment(\.dismiss) var dismiss
     @State private var holes: [Hole] = []
+    @State private var revision = 0
     @State private var index = 0
     @State private var answer: FillResult?
     @State private var busy = false
@@ -57,7 +58,7 @@ struct HolePane: View {
                     close
                     if case .filled(let fill) = answer {
                         Button("Place fill") {
-                            studio.edit(studio.tiles + fill)
+                            studio.placeHoleFill(fill, for: revision)
                             dismiss()
                         }.keyboardShortcut(.defaultAction)
                     } else if answer == nil {
@@ -71,7 +72,11 @@ struct HolePane: View {
             }
         }
         .padding(22).frame(width: 536).background(Color.shell)
-        .onAppear { holes = HoleSolver.holes(in: studio.tiles) }
+        .onAppear {
+            revision = studio.boardRevision
+            holes = HoleSolver.holes(in: studio.tiles)
+        }
+        .onChange(of: studio.boardRevision) { _, _ in dismiss() }
     }
 
     private var close: some View {

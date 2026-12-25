@@ -1,16 +1,17 @@
 import Foundation
+import CoreGraphics
 
 /// Refined A1 decorations of Boyle & Steinhardt (Figs. 11, 28).
 /// Fit one internal translation per connected patch. A finite patch can
 /// allow several translations, so the overlay may change when a tile is added.
 public struct AmmannGrid: Sendable {
-    public struct Segment: Sendable {
+    public struct Segment: Equatable, Sendable {
         /// Index of the normal, modulo half the rotational order.
         public let normal: Int
         public let a, b: CGPoint
     }
     /// Both drawings use the same fitted component, including in previews.
-    public struct Decoration: Sendable {
+    public struct Decoration: Equatable, Sendable {
         public fileprivate(set) var segments = [Segment]()
         public fileprivate(set) var arrows = [OriginalArrow]()
         public var isEmpty: Bool { segments.isEmpty && arrows.isEmpty }

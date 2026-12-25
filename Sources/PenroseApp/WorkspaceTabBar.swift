@@ -7,18 +7,25 @@ import SwiftUI
     private let studio: Studio
     private let items: [WorkspaceTabItem]
     private let activeID: UUID
+    private let newTabKey: String
+    private let selectionCount: Int
+    private let style: TileStyle
     @State private var drag: TabDrag?
 
     init(studio: Studio) {
         self.studio = studio
         items = studio.tabItems
         activeID = studio.activeTabID
+        newTabKey = studio.preferences.controls.label(.newTab)
+        selectionCount = studio.selectedIndices.count
+        style = studio.preferences.style
     }
 
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { proxy in
-                let available = proxy.size.width - 31 // Pinned new-tab button
+                // Reserve the same space even when idle so a drag never shifts the tabs.
+                let available = proxy.size.width - ClusterBadge.width - 31
                 let width = min(216, max(116, available / CGFloat(max(1, items.count))))
                 let overflow = width * CGFloat(items.count) > available + 0.5
                 ScrollViewReader { reader in
@@ -51,7 +58,9 @@ import SwiftUI
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             .accessibilityLabel("All tabs").help("All tabs")
                         }
-                        IconButton("plus", "New tab  ⌘T") { studio.newTab() }
+                        ClusterBadge(indicator: studio.clusterIndicator, style: style, selectionCount: selectionCount)
+                            .frame(width: ClusterBadge.width, alignment: .trailing)
+                        IconButton("plus", "New tab  \(newTabKey)") { studio.newTab() }
                     }
                 }
             }

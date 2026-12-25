@@ -16,6 +16,7 @@ struct CanvasHost: NSViewRepresentable {
     private var automaticFit = true
     private var tileBounds: CGRect?
     private var rhombIndex: RhombIndex?
+    private let fitCache = PreviewFitCache()
     private lazy var scrollbars = CanvasScrollbars(in: self) { [weak self] delta in
         self?.pan(delta)
         self?.status()
@@ -26,15 +27,43 @@ struct CanvasHost: NSViewRepresentable {
     private var pointer: CGPoint?
     private var press: CGPoint?
     private var lifted: Int?
+    private var toggleSelection = false
+    private var marquee: Marquee?
+
+    // Keep the draft out of Studio so cancelling a drag leaves the selection intact.
+    private struct Marquee {
+        let centers: [CGPoint]
+        let viewport: Viewport
+        var rect = CGRect.zero
+        var indices = IndexSet()
+    }
     private var panning = false
     private var moving: Move?
     private var hoverIndex: Int?
     private(set) var preview: Preview?
     private let clipboard: NSPasteboard
-    private var stamp: PatchStamp?
-    var isPasting: Bool { stamp != nil }
+    private var stampArtwork = StampArtwork()
+    private var stamp: PatchStamp? {
+        didSet { stampArtwork = StampArtwork() }
+    }
+    private var clipboardWatch: Task<Void, Never>?
+    private var groupMove: GroupMove?
+    var isPasting: Bool { stamp != nil && groupMove == nil }
+
+    private struct GroupMove {
+        let indices: IndexSet
+        let offset: CGPoint
+        let rest: [Tile]
+        let patch: Patch
+
+        func replacing(in board: [Tile], with placed: [Tile]) -> [Tile] {
+            var result = board
+            for (index, tile) in zip(indices, placed) { result[index] = tile }
+            return result
+        }
+    }
     private(set) var stampPreview: PatchStamp.Placement?
-    private var stampGrid: AmmannGrid?
+    private var stampGrid: (board: [AmmannGrid.Decoration], ghost: [AmmannGrid.Decoration])?
     private var verdict: Verdict = .legal
     private var previewLines: (tile: Tile, index: Int?, board: [AmmannGrid.Decoration], ghost: AmmannGrid.Decoration)?
     private var liftedLines: [AmmannGrid.Decoration]?
@@ -120,6 +149,7 @@ struct CanvasHost: NSViewRepresentable {
         tileBounds = nil
         rhombIndex = RhombIndex(studio.tiles)
         lastFrame = nil
+        lastGrid = nil
         boardImage = nil
         resetInput()
         if refit { fit() } else { updateScrollbars() }
@@ -159,6 +189,25 @@ struct CanvasHost: NSViewRepresentable {
         updateScale()
     }
 
+    func reveal(_ site: LineConflictSite, position: Int, total: Int) {
+        let a, b: CGPoint
+        let description: String
+        switch site {
+        case .blocked(let edge):
+            (a, b) = (edge.a.point, edge.b.point)
+            description = "Lines exclude every fit on this edge"
+        case .crossing(let source, let target, _, _, let proposed):
+            (a, b) = (source.center, target.center)
+            description = proposed ? "Two proposed tiles disagree" : "A line crosses a tile with no matching mark"
+        }
+        automaticFit = false
+        let u = a.applying(turn), v = b.applying(turn)
+        focus = (u + v) * 0.5
+        scale = min(180, bounds.width / (abs(u.x - v.x) + 4), bounds.height / (abs(u.y - v.y) + 4))
+        updateScale()
+        status("Conflict \(position) of \(total)  ·  " + description, error: true)
+    }
+
     func zoom(by factor: CGFloat, around anchor: CGPoint? = nil) {
         automaticFit = false
         let cursor = (anchor ?? midpoint) - midpoint
@@ -172,7 +221,7 @@ struct CanvasHost: NSViewRepresentable {
         updateScrollbars()
         preview = nil
         hoverIndex = nil
-        if isPasting, let pointer { hover(pointer) }
+        if stamp != nil, let pointer { hover(pointer) }
         needsDisplay = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -188,11 +237,11 @@ struct CanvasHost: NSViewRepresentable {
         updateScrollbars()
         hoverIndex = nil
         preview = nil
-        if isPasting, let pointer { hover(pointer) }
+        if stamp != nil, let pointer { hover(pointer) }
         needsDisplay = true
     }
 
-    private var table: Patch { moving?.patch ?? studio.patch }
+    private var table: Patch { groupMove?.patch ?? moving?.patch ?? studio.patch }
     private var allowed: Bool {
         verdict == .legal || (verdict == .mismatch && !studio.document.strict)
     }
@@ -203,11 +252,15 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     func resetInput() {
+        fitCache.reset()
+        studio.clusterIndicator.clearActive()
+        groupMove = nil
         stamp = nil
         stampPreview = nil
         stampGrid = nil
         preview = nil
         press = nil
+        marquee = nil
         pointer = nil
         lifted = nil
         moving = nil
@@ -238,8 +291,10 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func hover(_ at: CGPoint, preserve: Bool = false) {
+        guard marquee == nil else { return }
         let previous = preview
         pointer = at
+        let priorDrop = stampPreview, priorGrid = stampGrid
         stampPreview = nil
         stampGrid = nil
         preview = nil
@@ -256,20 +311,38 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         if let stamp {
-            let drop = stamp.placement(at: p, scale: scale, free: holdingOption)
+            let drop = stamp.placement(at: p + (groupMove?.offset ?? .zero), scale: scale, free: holdingOption)
             stampPreview = drop
             verdict = drop.verdict
             if !allowed {
                 let reason = verdict == .blocked ? "Overlap or partial edge" : "Incompatible in Strict mode"
-                status(reason + "  ·  Q/E to rotate  ·  Esc to cancel", error: true)
+                status(reason + "  ·  \(studio.preferences.rotationKeys) to rotate  ·  Esc to cancel", error: true)
             } else {
                 let label = drop.tiles.count == 1 ? drop.tiles[0].poseTitle : "\(drop.tiles.count) tiles"
                 let detail = verdict == .mismatch ? "Local mismatch" : label
-                status(detail + "  ·  Q/E to rotate  ·  Click to paste  ·  Esc to cancel", error: verdict == .mismatch)
+                let commit = groupMove == nil ? "Click to paste" : "Release to move"
+                status(detail + "  ·  \(studio.preferences.rotationKeys) to rotate  ·  " + commit + "  ·  Esc to cancel", error: verdict == .mismatch)
                 if drop.snapped && studio.document.needsProjection {
-                    stampGrid = AmmannGrid(studio.tiles + drop.tiles)
+                    // Fit exactly once per socket, in the same order as the final board.
+                    if let priorGrid, priorDrop?.tiles == drop.tiles {
+                        stampGrid = priorGrid
+                    } else if let groupMove {
+                        let future = groupMove.replacing(in: studio.tiles, with: drop.tiles)
+                        var lines = AmmannGrid(future).decorations
+                        let ghosts = groupMove.indices.map { lines[$0] }
+                        lines.remove(atOffsets: groupMove.indices)
+                        stampGrid = (lines, ghosts)
+                    } else {
+                        let lines = AmmannGrid(studio.tiles + drop.tiles).decorations
+                        stampGrid = (Array(lines.prefix(studio.tiles.count)), Array(lines.suffix(drop.tiles.count)))
+                    }
                 }
             }
+            return
+        }
+        if studio.tool == .select, moving == nil {
+            hoverIndex = index(at: p)
+            status()
             return
         }
         let center = p + (moving?.offset ?? .zero)
@@ -289,7 +362,8 @@ struct CanvasHost: NSViewRepresentable {
             let edges = scale < 3 ? table.boundary : local.boundary
             if let hit, !edges.contains(where: { $0.distance(to: p) * scale < 3 }) {
                 hoverIndex = hit
-                status("Drag to move  ·  Shift-click to select more  ·  ⌘C to copy")
+                let group = studio.selectedIndices.count > 1 && studio.selectedIndices.contains(hit)
+                status(group ? "Drag to move group  ·  ⌘X to cut  ·  ⌘C to copy" : "Drag to move  ·  Shift-click to select more  ·  ⌘C to copy")
                 return
             }
         }
@@ -303,7 +377,7 @@ struct CanvasHost: NSViewRepresentable {
                                kind: liftedTile?.kind ?? studio.brush, turn: moving?.turn ?? studio.turn,
                                mirrored: moving?.mirrored ?? studio.brushMirrored,
                                strict: studio.document.strict, dragging: moving != nil,
-                               free: holdingOption || overTile)
+                               free: holdingOption || overTile, fitCache: rhombIndex == nil ? fitCache : nil)
         if preserve, proposal.edge == previous?.edge, let tile = previous?.tile,
            let i = proposal.choices.firstIndex(of: tile) {
             proposal.index = i
@@ -331,13 +405,13 @@ struct CanvasHost: NSViewRepresentable {
 
     private func visibleGrid() -> [AmmannGrid.Decoration]? {
         guard studio.document.needsProjection else { return nil }
-        if let stampGrid { return Array(stampGrid.decorations.prefix(studio.tiles.count)) }
+        if let stampGrid { return stampGrid.board }
         if let proposal = preview, proposal.edge != nil, let tile = proposal.tile, allowed {
             fitPreview(tile)
             if let lines = previewLines, !lines.ghost.isEmpty { return lines.board }
         }
-        guard let moving else { return studio.fittedGrid?.decorations }
-        if liftedLines == nil { liftedLines = AmmannGrid(moving.rest).decorations }
+        guard let rest = groupMove?.rest ?? moving?.rest else { return studio.fittedGrid?.decorations }
+        if liftedLines == nil { liftedLines = AmmannGrid(rest).decorations }
         return liftedLines
     }
 
@@ -347,7 +421,14 @@ struct CanvasHost: NSViewRepresentable {
             status("No tile fits this edge", error: true)
             return
         }
-        let cycleKeys = studio.preferences.scrollToCycle ? "Scroll or Tab" : "Tab"
+        let nextKey = studio.preferences.controls.label(.nextFit)
+        let cycleKeys = studio.preferences.scrollToCycle ? "Scroll or " + nextKey : nextKey
+        if moving != nil {
+            let shown = studio.clusterIndicator.active.first
+            if shown?.kind != tile.kind || shown?.turn != tile.turn || shown?.mirrored != tile.mirrored {
+                studio.clusterIndicator.setActive([tile], action: "Moving")
+            }
+        }
         verdict = (local ?? table).check(tile)
         if moving == nil, allowed, let edge = proposal.edge, let exterior = studio.analysis?.exterior {
             let mismatch = verdict == .mismatch ? "Local mismatch  ·  " : ""
@@ -384,7 +465,7 @@ struct CanvasHost: NSViewRepresentable {
             } else if let moving, tile.kind.canMirror {
                 let switched = moving.mirrored != tile.mirrored
                 let action = switched ? "Flipped to fit" : tile.poseTitle
-                status(action + "  ·  Release to drop" + (n > 1 ? "  ·  Tab to switch" : ""))
+                status(action + "  ·  Release to drop" + (n > 1 ? "  ·  \(nextKey) to switch" : ""))
             } else if n == 1 {
                 status("\(tile.poseTitle)  ·  Only local fit")
             } else if studio.document.strict && n <= 4 {
@@ -423,8 +504,9 @@ struct CanvasHost: NSViewRepresentable {
 
     @discardableResult
     func rotateActive(_ step: Int) -> Bool {
-        if isPasting {
+        if stamp != nil {
             stamp?.rotate(step)
+            if let stamp { studio.clusterIndicator.setActive(stamp.shape, action: groupMove == nil ? "Pasting" : "Moving") }
             refreshBrush()
             return true
         }
@@ -434,7 +516,7 @@ struct CanvasHost: NSViewRepresentable {
             return true
         }
         if studio.selectedIndices.count > 1 {
-            status("⌘C then ⌘V to rotate a copy of the selection")
+            studio.rotateGroup(step)
             return true
         }
         if studio.transformSelection("rotate", { $0.spun(step) }) { return true }
@@ -462,6 +544,27 @@ struct CanvasHost: NSViewRepresentable {
         }
     }
 
+    private func updateMarquee(from start: CGPoint, to end: CGPoint) {
+        if marquee?.viewport != viewport {
+            marquee = Marquee(centers: studio.tiles.map { viewPoint($0.center) }, viewport: viewport)
+        }
+        guard let centers = marquee?.centers else { return }
+        let rect = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y).standardized
+        var hits = IndexSet()
+        // Include the boundary in both directions, even for a single row.
+        for (i, p) in centers.enumerated() where
+            rect.minX <= p.x && p.x <= rect.maxX && rect.minY <= p.y && p.y <= rect.maxY {
+            hits.insert(i)
+        }
+        if toggleSelection { hits.formSymmetricDifference(studio.selectedIndices) }
+        marquee?.rect = rect
+        marquee?.indices = hits
+        pointer = end
+        hoverIndex = nil
+        status("\(hits.count) selected  ·  Release to select  ·  Esc to cancel")
+        needsDisplay = true
+    }
+
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
         window?.makeFirstResponder(self)
@@ -469,6 +572,7 @@ struct CanvasHost: NSViewRepresentable {
         holdingOption = event.modifierFlags.contains(.option)
         hover(p, preserve: true)
         press = p
+        toggleSelection = event.modifierFlags.contains(.shift)
         panning = space || studio.tool == .pan
         if !panning {
             lifted = hoverIndex
@@ -485,14 +589,34 @@ struct CanvasHost: NSViewRepresentable {
         if panning {
             pan(p - start)
             press = p
-        } else if studio.tool == .place {
-            if moving == nil, let i = lifted {
+        } else if studio.tool == .place || studio.tool == .select {
+            if studio.tool == .select, moving == nil, stamp == nil,
+               toggleSelection || lifted.map(studio.selectedIndices.contains) != true {
+                if marquee != nil || length(p - start) >= 3 { updateMarquee(from: start, to: p) }
+                return
+            }
+            holdingOption = event.modifierFlags.contains(.option)
+            if moving == nil, stamp == nil, let i = lifted {
                 guard length(p - start) >= 3 else { return }
                 var rest = studio.tiles
-                let tile = rest.remove(at: i)
-                moving = Move(index: i, turn: tile.turn, mirrored: tile.mirrored, offset: tile.center - world(start),
-                              rest: rest, patch: Patch(rest))
-                studio.selection = nil
+                let selection = studio.selectedIndices
+                let tile = rest[i], offset = tile.center - world(start)
+                if selection.count > 1 && selection.contains(i) {
+                    let picked = selection.map { rest[$0] }
+                    rest.remove(atOffsets: selection)
+                    let patch = Patch(rest)
+                    guard let stamp = PatchStamp(picked, family: studio.family, board: rest,
+                                                 patch: patch, grip: selection.count(in: 0..<i)) else { return }
+                    groupMove = GroupMove(indices: selection, offset: offset, rest: rest, patch: patch)
+                    self.stamp = stamp
+                    studio.clusterIndicator.setActive(stamp.shape, action: "Moving")
+                } else {
+                    fitCache.reset()
+                    rest.remove(at: i)
+                    moving = Move(index: i, turn: tile.turn, mirrored: tile.mirrored, offset: offset,
+                                  rest: rest, patch: Patch(rest))
+                    if studio.tool == .place { studio.selection = nil }
+                }
             }
             hover(p, preserve: true)
         }
@@ -502,7 +626,16 @@ struct CanvasHost: NSViewRepresentable {
         guard let start = press else { return }
         let p = location(event)
         defer {
+            if groupMove != nil {
+                groupMove = nil
+                stamp = nil
+                stampPreview = nil
+                stampGrid = nil
+            }
+            if moving != nil { fitCache.reset() }
+            if stamp == nil { studio.clusterIndicator.clearActive() }
             lifted = nil
+            marquee = nil
             press = nil
             moving = nil
             liftedLines = nil
@@ -512,6 +645,18 @@ struct CanvasHost: NSViewRepresentable {
         if panning { return }
         guard bounds.contains(p), !scrollbars.contains(p) else {
             preview = nil
+            status()
+            return
+        }
+        holdingOption = event.modifierFlags.contains(.option)
+        if let groupMove {
+            hover(p)
+            guard let drop = stampPreview, allowed else {
+                status("Move cancelled  ·  Group returned", error: true)
+                return
+            }
+            studio.edit(groupMove.replacing(in: studio.tiles, with: drop.tiles))
+            studio.selectedIndices = groupMove.indices
             status()
             return
         }
@@ -527,8 +672,20 @@ struct CanvasHost: NSViewRepresentable {
                 automaticFit = false
                 additions = additions.map { $0.translated(by: .zero - anchor) }
             }
-            studio.edit(studio.tiles + additions)
+            studio.place(additions)
             studio.selectedIndices = IndexSet(integersIn: first..<(first + additions.count))
+            return
+        }
+        if studio.tool == .select, moving == nil {
+            if marquee != nil {
+                updateMarquee(from: start, to: p)
+                if let marquee { studio.selectedIndices = marquee.indices }
+            } else if toggleSelection {
+                if let lifted { studio.selectedIndices.formSymmetricDifference(IndexSet(integer: lifted)) }
+            } else {
+                studio.selection = lifted
+            }
+            status()
             return
         }
         if studio.tool == .erase {
@@ -553,19 +710,20 @@ struct CanvasHost: NSViewRepresentable {
             if moving != nil { preview = nil; status("Move cancelled  ·  Tile returned", error: true) }
             return
         }
-        var tiles = studio.tiles
         if let i = moving?.index {
+            var tiles = studio.tiles
             tiles[i] = tile
-        } else if tiles.isEmpty {
+            studio.edit(tiles)
+            if studio.tool == .select { studio.selection = i }
+        } else if studio.tiles.isEmpty {
             // Make the first freely placed tile define the coordinate origin.
             // Translate the camera with it so the drop stays under the cursor.
             focus = focus - tile.origin.point.applying(turn)
             automaticFit = false
-            tiles.append(Tile(tile.kind, turn: tile.turn, mirrored: tile.mirrored))
+            studio.placeByHand(Tile(tile.kind, turn: tile.turn, mirrored: tile.mirrored))
         } else {
-            tiles.append(tile)
+            studio.placeByHand(tile, mismatch: verdict == .mismatch)
         }
-        studio.edit(tiles)
         preview = nil
         status()
     }
@@ -654,8 +812,28 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     // Use the standard Edit menu actions, scoped to the first responder.
-    @objc func copy(_ sender: Any?) {
-        guard !studio.selectedIndices.isEmpty else { return }
+    @objc func copy(_ sender: Any?) { transferSelection(cutting: false) }
+    @objc func cut(_ sender: Any?) { transferSelection(cutting: true) }
+
+    // Only observe changes to clipboard ownership. Read tile data on explicit Paste.
+    private func rememberClipboard(_ tiles: [Tile]) {
+        studio.clusterIndicator.setClipboard(tiles)
+        clipboardWatch?.cancel()
+        let generation = clipboard.changeCount
+        clipboardWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self else { return }
+                if self.clipboard.changeCount != generation {
+                    self.studio.clusterIndicator.setClipboard([])
+                    return
+                }
+            }
+        }
+    }
+
+    private func transferSelection(cutting: Bool) {
+        guard marquee == nil, moving == nil, groupMove == nil, !studio.selectedIndices.isEmpty else { return }
         let tiles = studio.selectedIndices.map { studio.tiles[$0] }
         guard let data = try? JSONEncoder().encode(tiles) else { return }
         clipboard.clearContents()
@@ -664,7 +842,9 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         let label = tiles.count == 1 ? tiles[0].poseTitle : "\(tiles.count) tiles"
-        status("Copied \(label)  ·  ⌘V to paste")
+        rememberClipboard(tiles)
+        if cutting { studio.removeSelection() }
+        status((cutting ? "Cut " : "Copied ") + label + "  ·  ⌘V to paste")
     }
 
     @objc func paste(_ sender: Any?) {
@@ -677,18 +857,20 @@ struct CanvasHost: NSViewRepresentable {
         let cursor = pointer ?? midpoint
         studio.use(.place)
         self.stamp = stamp
+        rememberClipboard(tiles)
+        studio.clusterIndicator.setActive(stamp.shape, action: "Pasting")
         hover(cursor)
     }
 
     override func selectAll(_ sender: Any?) {
-        studio.use(.place)
+        if studio.tool == .select || studio.tool == .place { resetInput() } else { studio.use(.place) }
         studio.selectedIndices = IndexSet(integersIn: studio.tiles.indices)
         needsDisplay = true
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(copy(_:)): return !studio.selectedIndices.isEmpty
+        case #selector(cut(_:)), #selector(copy(_:)): return marquee == nil && moving == nil && groupMove == nil && !studio.selectedIndices.isEmpty
         case #selector(paste(_:)): return clipboard.availableType(from: [PatchStamp.type]) != nil
         case #selector(selectAll(_:)): return !studio.tiles.isEmpty
         default: return true
@@ -698,6 +880,7 @@ struct CanvasHost: NSViewRepresentable {
     private func editShortcut(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return false }
         switch event.charactersIgnoringModifiers?.lowercased() {
+        case "x": cut(nil)
         case "c": copy(nil)
         case "v": paste(nil)
         case "a": selectAll(nil)
@@ -721,7 +904,7 @@ struct CanvasHost: NSViewRepresentable {
     override func keyDown(with event: NSEvent) {
         if cycleWorkspaceTab(with: event) || editShortcut(event) { return }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
-        let step = event.modifierFlags.contains(.shift) ? -1 : 1
+        if marquee != nil, event.keyCode != 53 { return }
         switch event.keyCode {
         case 49:
             space = true
@@ -729,33 +912,40 @@ struct CanvasHost: NSViewRepresentable {
             stampGrid = nil
             preview = nil
             needsDisplay = true
-        case 48 where !event.modifierFlags.contains(.control): cycle(step)
-        case 51, 117: studio.removeSelection()
+        case 51, 117:
+            if event.modifierFlags.intersection([.control, .option, .shift]).isEmpty { studio.removeSelection() }
         case 53:
-            resetInput()
-            studio.use(.place)
+            if studio.tool == .select {
+                if press == nil { studio.selection = nil }
+                resetInput()
+            } else if groupMove != nil { resetInput() }
+            else { studio.use(.place) }
         default:
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "1": studio.choose(studio.family.kinds[0])
-            case "2": studio.choose(studio.family.kinds[1])
-            case "3", "4", "5", "6":
-                let index = Int(event.charactersIgnoringModifiers ?? "") ?? 0
-                if index > 0 && index <= studio.family.kinds.count { studio.choose(studio.family.kinds[index - 1]) }
-            case "r": studio.rotate(step)
-            case "p": studio.use(.place)
-            case "q" where isPasting || studio.preferences.qeRotation: studio.rotate(1)
-            case "e" where isPasting || studio.preferences.qeRotation: studio.rotate(-1)
-            case "x" where studio.preferences.qeRotation: studio.use(.erase)
-            case "e": studio.use(.erase)
-            case "h": studio.use(.pan)
-            case "a": studio.set(\.bars, !studio.document.bars)
-            case "m": studio.set(\.marks, !studio.document.marks)
-            case "f" where event.modifierFlags.contains(.shift): fit()
-            case "f": studio.flip()
-            case "i": inspect()
-            case "+", "=": zoom(by: 1.2)
-            case "-": zoom(by: 1 / 1.2)
-            case "?", "/": studio.helpVisible = true
+            guard let action = studio.preferences.controls.canvasAction(for: event) else {
+                super.keyDown(with: event)
+                return
+            }
+            switch action {
+            case .tile1, .tile2, .tile3, .tile4, .tile5:
+                if let i = ControlAction.tileKeys.firstIndex(of: action), studio.family.kinds.indices.contains(i) {
+                    studio.choose(studio.family.kinds[i])
+                }
+            case .rotateLeft: studio.rotate(1)
+            case .rotateRight: studio.rotate(-1)
+            case .nextFit: cycle(1)
+            case .previousFit: cycle(-1)
+            case .place: studio.use(.place)
+            case .select: studio.use(.select)
+            case .erase: studio.use(.erase)
+            case .pan: studio.use(.pan)
+            case .lines: studio.set(\.bars, !studio.document.bars)
+            case .marks: studio.set(\.marks, !studio.document.marks)
+            case .fit: fit()
+            case .flip: studio.flip()
+            case .inspect: inspect()
+            case .zoomIn: zoom(by: 1.2)
+            case .zoomOut: zoom(by: 1 / 1.2)
+            case .help: studio.helpVisible = true
             default: super.keyDown(with: event)
             }
         }
@@ -764,7 +954,7 @@ struct CanvasHost: NSViewRepresentable {
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 {
             space = false
-            if isPasting, let pointer { hover(pointer) } else { status() }
+            if stamp != nil, let pointer { hover(pointer) } else { status() }
         } else { super.keyUp(with: event) }
     }
 
@@ -780,7 +970,13 @@ struct CanvasHost: NSViewRepresentable {
             entry.keyEquivalentModifierMask = shift ? .shift : []
             entry.target = self
         }
+        func bound(_ title: String, _ selector: Selector, _ action: ControlAction) {
+            let binding = studio.preferences.controls.key(action)
+            item(title, selector, key: String(binding.suffix(1)), shift: binding.contains("⇧"))
+        }
         if !studio.selectedIndices.isEmpty {
+            item(studio.selectedIndices.count > 1 ? "Cut Tiles" : "Cut Tile", #selector(cut(_:)), key: "x")
+            menu.items.last?.keyEquivalentModifierMask = .command
             item(studio.selectedIndices.count > 1 ? "Copy Tiles" : "Copy Tile", #selector(copy(_:)), key: "c")
             menu.items.last?.keyEquivalentModifierMask = .command
         }
@@ -788,18 +984,22 @@ struct CanvasHost: NSViewRepresentable {
         menu.items.last?.keyEquivalentModifierMask = .command
         menu.addItem(.separator())
         if i != nil, studio.selectedIndices.count > 1 {
+            bound("Inspect Selection…", #selector(inspect), .inspect)
+            menu.addItem(.separator())
+            bound("Rotate Selection Left", #selector(left), .rotateLeft)
+            bound("Rotate Selection Right", #selector(right), .rotateRight)
+            menu.addItem(.separator())
             item("Remove Selected Tiles", #selector(removeTile), key: "\u{8}")
         } else if let i {
-            let qe = studio.preferences.qeRotation
-            item("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect), key: "i")
+            bound("Inspect \(studio.tiles[i].poseTitle)…", #selector(inspect), .inspect)
             menu.addItem(.separator())
-            item("Rotate Left \(studio.family.degrees)°", #selector(left), key: qe ? "q" : "r")
-            item("Rotate Right \(studio.family.degrees)°", #selector(right), key: qe ? "e" : "r", shift: !qe)
-            if studio.canFlip { item("Flip Tile", #selector(flipTile), key: "f") }
+            bound("Rotate Left \(studio.family.degrees)°", #selector(left), .rotateLeft)
+            bound("Rotate Right \(studio.family.degrees)°", #selector(right), .rotateRight)
+            if studio.canFlip { bound("Flip Tile", #selector(flipTile), .flip) }
             menu.addItem(.separator())
             item("Remove Tile", #selector(removeTile), key: "\u{8}")
         } else {
-            item("Fit All Tiles", #selector(fitAll), key: "f", shift: true)
+            bound("Fit All Tiles", #selector(fitAll), .fit)
         }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -807,7 +1007,7 @@ struct CanvasHost: NSViewRepresentable {
     @objc private func right() { rotateActive(-1) }
     @objc private func flipTile() { studio.flip() }
     @objc private func removeTile() { studio.removeSelection() }
-    @objc private func inspect() { studio.inspection = studio.selected }
+    @objc private func inspect() { studio.inspectSelection() }
     @objc private func fitAll() { fit() }
 
     // Name the fits right at the cursor. The pill slides to the other side
@@ -865,9 +1065,10 @@ struct CanvasHost: NSViewRepresentable {
         let style: TileStyle
         let dots, cheer, marks, bars, red, blue, refined: Bool
         let lifted: Int?
-        let gridPreview: Tile?
+        let liftedGroup: IndexSet?
     }
     private var lastFrame: BoardFrame?
+    private var lastGrid: [AmmannGrid.Decoration]?
     private var boardImage: CGImage?
     #if DEBUG
     var cachedPixelSize: CGSize? {
@@ -887,13 +1088,12 @@ struct CanvasHost: NSViewRepresentable {
         let key = BoardFrame(bounds: bounds, imageRect: imageRect, anchor: anchor, scale: scale, density: density,
                              style: prefs.style, dots: prefs.dots, cheer: prefs.cheerEnabled,
                              marks: flags.marks, bars: flags.bars, red: flags.redBars, blue: flags.blueBars,
-                             refined: flags.refined, lifted: moving?.index,
-                             gridPreview: lines != nil && allowed && preview?.edge != nil ? preview?.tile : nil)
+                             refined: flags.refined, lifted: moving?.index, liftedGroup: groupMove?.indices)
         func paint(_ c: CGContext) {
             c.saveGState()
             defer { c.restoreGState() }
             drawPaper(in: c, anchor: anchor)
-            var tiles = moving?.rest ?? studio.tiles
+            var tiles = groupMove?.rest ?? moving?.rest ?? studio.tiles
             let large = studio.family == .rhombs && tiles.count > 500
             if large {
                 // Expand the visible box by a full tile diameter.
@@ -922,9 +1122,10 @@ struct CanvasHost: NSViewRepresentable {
                          redBars: key.red, blueBars: key.blue, cheer: key.cheer && (!large || scale * density >= 16))
         }
         // Bypass the bitmap during continuous pan, zoom and resize.
-        if stampGrid != nil { paint(context); return }
-        guard key == lastFrame else {
+        // A different snapped tile can leave every fitted line and arrow unchanged.
+        guard key == lastFrame, lines == lastGrid else {
             lastFrame = key
+            lastGrid = lines
             boardImage = nil
             paint(context)
             return
@@ -1025,9 +1226,21 @@ struct CanvasHost: NSViewRepresentable {
         let flags = studio.document
         let lines = visibleGrid()
         drawBoard(in: c, anchor: anchor, lines: lines)
+        let good = NSColor(srgbRed: 0.00, green: 0.38, blue: 0.37, alpha: 1)
         c.saveGState()
         defer {
             c.restoreGState()
+            if let box = marquee?.rect {
+                c.saveGState()
+                c.setFillColor(good.withAlphaComponent(0.08).cgColor)
+                c.fill(box)
+                c.setStrokeColor(NSColor.white.withAlphaComponent(0.90).cgColor)
+                c.stroke(box, width: 3)
+                c.setStrokeColor(good.cgColor)
+                c.setLineDash(phase: 0, lengths: [6, 3])
+                c.stroke(box, width: 1.5)
+                c.restoreGState()
+            }
             if let pointer, let preview, preview.edge != nil, moving == nil {
                 drawChoices(at: pointer, preview)
             }
@@ -1036,7 +1249,6 @@ struct CanvasHost: NSViewRepresentable {
         c.scaleBy(x: scale, y: scale)
         c.rotate(by: angle)
         let red = NSColor(srgbRed: 0.84, green: 0.17, blue: 0.20, alpha: 1)
-        let good = NSColor(srgbRed: 0.00, green: 0.38, blue: 0.37, alpha: 1)
         c.setLineJoin(.round)
         c.setLineCap(.round)
         func outline(_ tile: Tile, color: NSColor, width: CGFloat) {
@@ -1052,8 +1264,38 @@ struct CanvasHost: NSViewRepresentable {
             c.addLine(to: edge.b.point)
             c.strokePath()
         }
-        if let analysis = studio.analysis, moving == nil {
+        if let analysis = studio.analysis, moving == nil, groupMove == nil {
             if let exterior = analysis.exterior { drawExterior(exterior, in: c, red: red) }
+            if !analysis.conflictSites.isEmpty {
+                let site = analysis.conflictSites[studio.conflictIndex ?? 0]
+                c.saveGState()
+                func glow(_ path: CGPath) {
+                    for (width, color) in [(11.0, red.withAlphaComponent(0.22)), (5.0, NSColor.white), (2.6, red)] {
+                        c.setLineWidth(width / scale)
+                        c.setStrokeColor(color.cgColor)
+                        c.addPath(path)
+                        c.strokePath()
+                    }
+                }
+                let path = CGMutablePath()
+                switch site {
+                case .blocked(let edge):
+                    path.addLines(between: [edge.a.point, edge.b.point])
+                    glow(path)
+                case .crossing(let source, let target, let a, let b, let proposed):
+                    if proposed { c.setLineDash(phase: 0, lengths: [6 / scale, 3 / scale]) }
+                    for tile in [source, target] {
+                        c.addPath(tile.path)
+                        c.setFillColor(red.withAlphaComponent(0.22).cgColor)
+                        c.fillPath()
+                        outline(tile, color: red, width: 2.5)
+                    }
+                    c.setLineDash(phase: 0, lengths: [])
+                    path.addLines(between: [a, b])
+                    glow(path)
+                }
+                c.restoreGState()
+            }
             func badge(_ edge: PenroseCore.Edge, _ blocked: Bool, byLine: Bool = false) {
                 let color = blocked ? red : (byLine ? NSColor.systemIndigo : good)
                 line(edge, color: color)
@@ -1078,27 +1320,24 @@ struct CanvasHost: NSViewRepresentable {
             }
             analysis.blockedEdges.forEach { badge($0, true) }
         }
-        for i in studio.selectedIndices where studio.tiles.indices.contains(i) {
-            let tile = studio.tiles[i]
-            outline(tile, color: .white, width: 5)
-            outline(tile, color: good, width: 3)
+        if groupMove == nil, moving == nil {
+            let tiles = studio.tiles
+            let selection = marquee?.indices ?? studio.selectedIndices
+            for i in selection where tiles.indices.contains(i) {
+                outline(tiles[i], color: .white, width: 5)
+                outline(tiles[i], color: good, width: 3)
+            }
+            if studio.tool == .select, let i = hoverIndex, tiles.indices.contains(i), !selection.contains(i) {
+                outline(tiles[i], color: good.withAlphaComponent(0.6), width: 2)
+            }
         }
         if studio.tool == .erase, let i = hoverIndex, studio.tiles.indices.contains(i) {
             outline(studio.tiles[i], color: red, width: 4)
         }
         if let drop = stampPreview {
-            c.saveGState()
-            c.setAlpha(allowed ? 0.56 : 0.26)
-            c.beginTransparencyLayer(auxiliaryInfo: nil)
-            let grid = stampGrid.map { Array($0.decorations.suffix(drop.tiles.count)) }
-            TileArt.draw(drop.tiles, in: c, scale: scale, marks: flags.marks, bars: flags.bars,
-                         style: studio.preferences.style, refined: flags.refined, grid: grid,
-                         redBars: flags.redBars, blueBars: flags.blueBars, cheer: studio.preferences.cheerEnabled)
-            c.endTransparencyLayer()
-            c.restoreGState()
-            c.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])
-            for tile in drop.tiles { outline(tile, color: verdict == .legal ? good : red, width: 1.8) }
-            c.setLineDash(phase: 0, lengths: [])
+            stampArtwork.draw(drop, in: c, scale: scale, angle: angle, style: studio.preferences.style,
+                              flags: flags, grid: stampGrid?.ghost, cheer: studio.preferences.cheerEnabled,
+                              allowed: allowed, good: good, red: red)
         }
         if let proposal = preview {
             if let tile = proposal.tile {

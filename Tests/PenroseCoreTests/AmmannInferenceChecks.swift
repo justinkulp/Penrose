@@ -53,6 +53,27 @@ extension GeometryTests {
         expect(batch.lineConflict && !batch.forcedConflict)
         expect(batch.blockedEdges.isEmpty && !batch.lineMoves.isEmpty)
 
+        expect(!clash.conflictSites.isEmpty)
+        expect(clash.conflictSites.allSatisfy {
+            if case .crossing(let a, let b, _, _, proposed: false) = $0 { return a != b }
+            return false
+        })
+        let sites = blocked.conflictSites.compactMap { site -> Edge? in
+            if case .blocked(let edge) = site { return edge }
+            return nil
+        }
+        expect(sites == blocked.lineBlockedEdges)
+        expect(batch.conflictSites.contains {
+            if case .crossing(_, _, _, _, proposed: true) = $0 { return true }
+            return false
+        })
+        let parallel = BoundaryAnalysis([seed, Tile(.thick, at: Vertex(-1, 0, 0, 0))], extrapolating: .all)
+        expect(!parallel.conflictSites.isEmpty && parallel.conflictSites.allSatisfy {
+            if case .crossing(_, _, let a, let b, _) = $0 { return hypot(a.x-b.x, a.y-b.y) >= 1.999 }
+            return false
+        })
+        expect(grown.conflictSites.isEmpty)
+
         // A transverse dart line in the notch may pass through both
         // kite tips. The two short-edge moves remain locally forced.
         let dart = Tile(.dart)

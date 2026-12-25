@@ -78,6 +78,52 @@ struct AmmannIndex {
         }
     }
 
+    // Locate a witness for each excluded interval hit by an existing bar.
+    // The same projections, tolerances and cut tracks drive the yes/no test.
+    func witnesses(in tiles: [Tile], proposed: Bool) -> [LineConflictSite] {
+        let bad = axes.map(\.conflict)
+        guard bad.contains(true) else { return [] }
+        var sources = Array(repeating: [CGFloat: Tile](), count: axes.count)
+        var result = [LineConflictSite]()
+        for collect in [true, false] {
+            for tile in tiles {
+                if Task.isCancelled { return [] }
+                let pose = Self.poses[tile.kind]![tile.poseIndex]
+                let origin = (tile.origin - anchor).gridPoint
+                for i in selected {
+                    pose[i].visit(origin, cuts: cuts[i]) { track, part, shift in
+                        let index = i + track * cuts.count
+                        guard bad[index] else { return true }
+                        if collect {
+                            for mark in part.marks { sources[index][mark + shift] = tile }
+                            return true
+                        }
+                        for gap in part.gaps {
+                            guard let mark = axes[index].firstMark(in: gap, shift: shift),
+                                  let source = sources[index][mark] else { continue }
+                            let n = part.normal
+                            let base = anchor.point
+                            func project(_ tile: Tile) -> CGPoint {
+                                let center = tile.center
+                                let d = mark - part.offset(CGPoint(x: center.x - base.x, y: center.y - base.y))
+                                return CGPoint(x: center.x + d * n.x, y: center.y + d * n.y)
+                            }
+                            // Extend through both tiles, even when the two centers
+                            // project onto exactly the same point of this line.
+                            let a = project(source), b = project(tile)
+                            let sign: CGFloat = (b.y - a.y) * n.x >= (b.x - a.x) * n.y ? 1 : -1
+                            let start = CGPoint(x: a.x + sign * n.y, y: a.y - sign * n.x)
+                            let end = CGPoint(x: b.x - sign * n.y, y: b.y + sign * n.x)
+                            result.append(.crossing(source, tile, start, end, proposed: proposed))
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     private static let poses: [Kind: [[Projection]]] = {
         var result = [Kind: [[Projection]]]()
         for kind in Kind.allCases where AmmannInference.all.supports(kind.family) {
@@ -284,8 +330,12 @@ private struct Axis {
     }
 
     private func crosses(_ gap: ClosedRange<CGFloat>, shift: CGFloat) -> Bool {
+        firstMark(in: gap, shift: shift) != nil
+    }
+
+    func firstMark(in gap: ClosedRange<CGFloat>, shift: CGFloat) -> CGFloat? {
         let i = lowerBound(marks) { $0 < gap.lowerBound + shift }
-        return i < marks.count && marks[i] <= gap.upperBound + shift
+        return i < marks.count && marks[i] <= gap.upperBound + shift ? marks[i] : nil
     }
 
     private func lowerBound<T>(_ values: [T], before: (T) -> Bool) -> Int {

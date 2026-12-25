@@ -1,6 +1,11 @@
 import AppKit
 import PenroseCore
 
+extension Family {
+    // One swatch per unoriented line axis, or one per Boyle pattern.
+    var lineColorCount: Int { isBoyle ? 2 : order / 2 }
+}
+
 extension Kind {
     var paletteIndex: Int {
         switch self {
@@ -20,7 +25,6 @@ extension Kind {
 struct TileStyle: Equatable, Codable {
     static let standardWidth: CGFloat = 1.45
     var outlineWidth = standardWidth
-    var monochromeBars = false
     private static let defaults = [0xF9B85B, 0x52B6B0, 0xAD95DA, 0x65CBEA, 0xF07793, 0x5869AD, 0xA676C6]
     private static let pale = [0xFDE6C4, 0xC1E5DF, 0xE2D9F2, 0xB5E6F8, 0xFAC1CF, 0xA5B1E1, 0xD0AEED]
     private var large = defaults[0]
@@ -28,7 +32,11 @@ struct TileStyle: Equatable, Codable {
     // Absence of the third swatch is valid in earlier preferences.
     private var third: Int?
 
-    private func swatch(_ index: Int) -> Int {
+    // The earlier shared swatches remain the fallback until a specific
+    // species is edited. Store stable kind names so new families can be added.
+    private var species: [String: Int]?
+
+    private func inherited(_ index: Int) -> Int {
         switch index {
         case 0: return large
         case 1: return small
@@ -37,20 +45,98 @@ struct TileStyle: Equatable, Codable {
         }
     }
 
-    func color(_ kind: Kind) -> NSColor {
-        TileArt.rgb(swatch(kind.paletteIndex))
+    private func swatch(_ kind: Kind) -> Int {
+        species?[kind.rawValue] ?? inherited(kind.paletteIndex)
     }
 
+    func color(_ kind: Kind) -> NSColor { TileArt.rgb(swatch(kind)) }
+
+    func hasCustomColor(_ kind: Kind) -> Bool {
+        swatch(kind) != Self.defaults[kind.paletteIndex]
+    }
+
+    mutating func resetColor(for kind: Kind) {
+        setSwatch(Self.defaults[kind.paletteIndex], for: kind)
+    }
+
+    private mutating func setSwatch(_ rgb: Int, for kind: Kind) {
+        if rgb == inherited(kind.paletteIndex) {
+            species?[kind.rawValue] = nil
+            if species?.isEmpty == true { species = nil }
+        } else {
+            if species == nil { species = [:] }
+            species?[kind.rawValue] = rgb
+        }
+    }
+
+    private struct LinePalette: Codable, Equatable {
+        private static let axes = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4, 0x846307]
+        var colors: [Int]
+        var monochrome = false
+
+        init(_ family: Family) {
+            colors = family.isBoyle ? [0xCF1732, 0x164FAB] : Array(Self.axes.prefix(family.lineColorCount))
+        }
+    }
+
+    // Keep the shared keys from older preferences as read-only fallbacks.
+    // A reset can override them without touching any other family.
+    private var monochromeBars = false
     private var patternRed: Int?
     private var patternBlue: Int?
+    private var linePalettes: [String: LinePalette]?
 
-    func barColor(red: Bool) -> NSColor {
-        TileArt.rgb(red ? patternRed ?? 0xCF1732 : patternBlue ?? 0x164FAB)
+    private func inheritedLines(_ family: Family) -> LinePalette {
+        var palette = LinePalette(family)
+        palette.monochrome = monochromeBars
+        if family.isBoyle {
+            if let patternRed { palette.colors[0] = patternRed }
+            if let patternBlue { palette.colors[1] = patternBlue }
+        }
+        return palette
     }
 
-    mutating func setBarColor(_ value: NSColor, red: Bool) {
-        guard let rgb = Self.packed(value) else { return }
-        if red { patternRed = rgb } else { patternBlue = rgb }
+    private func lines(_ family: Family) -> LinePalette {
+        guard let palette = linePalettes?[family.rawValue],
+              palette.colors.count == family.lineColorCount else { return inheritedLines(family) }
+        return palette
+    }
+
+    private mutating func storeLines(_ palette: LinePalette, for family: Family) {
+        if palette == inheritedLines(family) {
+            linePalettes?[family.rawValue] = nil
+            if linePalettes?.isEmpty == true { linePalettes = nil }
+        } else {
+            if linePalettes == nil { linePalettes = [:] }
+            linePalettes?[family.rawValue] = palette
+        }
+    }
+
+    func lineColor(_ index: Int, for family: Family) -> NSColor {
+        TileArt.rgb(lines(family).colors[index])
+    }
+
+    mutating func setLineColor(_ color: NSColor, at index: Int, for family: Family) {
+        guard let rgb = Self.packed(color) else { return }
+        var palette = lines(family)
+        palette.colors[index] = rgb
+        storeLines(palette, for: family)
+    }
+
+    func isMonochrome(_ family: Family) -> Bool { lines(family).monochrome }
+
+    mutating func setMonochrome(_ enabled: Bool, for family: Family) {
+        var palette = lines(family)
+        palette.monochrome = enabled
+        storeLines(palette, for: family)
+    }
+
+    func hasCustomLines(_ family: Family) -> Bool {
+        lines(family) != LinePalette(family)
+    }
+
+    mutating func resetLines(for family: Family) {
+        storeLines(LinePalette(family), for: family)
     }
 
     private static func packed(_ value: NSColor) -> Int? {
@@ -63,20 +149,16 @@ struct TileStyle: Equatable, Codable {
 
     mutating func setColor(_ value: NSColor, for kind: Kind) {
         guard let rgb = Self.packed(value) else { return }
-        switch kind.paletteIndex {
-        case 0: large = rgb
-        case 1: small = rgb
-        case 2: third = rgb == Self.defaults[2] ? nil : rgb
-        default: break
-        }
+        setSwatch(rgb, for: kind)
     }
 
-    fileprivate func fillColor(_ index: Int, bars: Bool) -> NSColor {
-        let base = TileArt.rgb(swatch(index))
+    fileprivate func fillColor(_ kind: Kind, bars: Bool) -> NSColor {
+        let index = kind.paletteIndex
+        let base = color(kind)
         guard bars else { return base }
         // Retain the original pale palette and give custom fills the same
         // contrast treatment so all five line families remain legible.
-        if swatch(index) == Self.defaults[index] { return TileArt.rgb(Self.pale[index]) }
+        if !hasCustomColor(kind) { return TileArt.rgb(Self.pale[index]) }
         return base.blended(withFraction: 0.64, of: .white) ?? base
     }
 }
@@ -92,7 +174,6 @@ enum TileArt {
 
     static let ink = rgb(0x203847)
     private static let paper = rgb(0xF9F8F4)
-    private static let lineColors = [0x155BB0, 0xA9420E, 0x006B5C, 0xA01A52, 0x653BA4, 0x846307].map(rgb)
 
     /// One named compound path per paint operation. The board and both
     /// vector formats consume the very same curves and line widths.
@@ -144,7 +225,7 @@ enum TileArt {
         var coverage = [Vertex: Int]()
         let fills = (0..<(family.isBoyle ? 7 : 3)).map { _ in CGMutablePath() }
         let outline = CGMutablePath()
-        let lines = lineColors.map { _ in CGMutablePath() }
+        let lines = (0..<family.lineColorCount).map { _ in CGMutablePath() }
         let arrows = CGMutablePath(), dots = CGMutablePath(), rings = CGMutablePath()
         let keys = CGMutablePath()
         var arrowPaths = [BoyleArrow.Ink: CGMutablePath]()
@@ -249,8 +330,10 @@ enum TileArt {
         // shared edges and lets the transverse dart bar bridge the notch.
         var layers = [Layer]()
         if fill {
-            for i in fills.indices where !fills[i].isEmpty {
-                layers.append(Layer(id: "tiles-\(i)", path: fills[i], color: style.fillColor(i, bars: bars)))
+            for kind in family.kinds {
+                let i = kind.paletteIndex
+                guard !fills[i].isEmpty else { continue }
+                layers.append(Layer(id: "tiles-\(i)", path: fills[i], color: style.fillColor(kind, bars: bars)))
             }
         }
         if cheer && fill && family == .rhombs {
@@ -259,15 +342,18 @@ enum TileArt {
                 layers.append(Layer(id: "cheer-wash", path: outline, color: paper.withAlphaComponent(0.66)))
             }
         }
+        // At some zoom levels Quartz fills a whole 45° sector at an
+        // eight-way miter. A round join leaves all eight interiors clear.
         layers.append(Layer(id: "outlines", path: outline, color: ink,
-                            stroke: width * style.outlineWidth / TileStyle.standardWidth))
+                            stroke: width * style.outlineWidth / TileStyle.standardWidth,
+                            join: family == .octagonal ? .round : .miter))
         if bars {
+            let monochrome = style.isMonochrome(family)
             for i in lines.indices where !lines[i].isEmpty {
                 let id = family.isBoyle ? (i == 0 ? "ammann-red" : "ammann-blue") :
                     (directions ? "direction-\(i)" : "ammann-\(i)")
-                let color = family.isBoyle ? style.barColor(red: i == 0) : lineColors[i]
                 layers.append(Layer(id: id, path: lines[i],
-                                    color: style.monochromeBars ? .black : color,
+                                    color: monochrome ? .black : style.lineColor(i, for: family),
                                     stroke: width * (useA1 || family.isBoyle ? 0.88 : 1.15)))
             }
         }

@@ -137,6 +137,7 @@ struct DecapodSheet: View {
                     Task { @MainActor in
                         let tiles = await Task.detached(priority: .userInitiated) { plan.tiles() }.value
                         studio.installRhombs(tiles)
+                        studio.preferences.lifetime.buildDecapod(length: plan.length, cheer: studio.preferences.cheerEnabled)
                         dismiss()
                     }
                 }.disabled(plan == nil).keyboardShortcut(.defaultAction)

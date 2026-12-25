@@ -60,7 +60,13 @@ extension Updates {
 
         • Boyle’s C4 and Boyle’s F4 now try both faces when dragging. New boards start with both line layers hidden.
 
-        • Rotate a free Ammann–Beenker square through eight positions. Turn on Q/E rotation in Settings → General.
+        • Rotate tiles, selections and paste previews with the same keys. Change shortcuts in Settings → Controls.
+
+        • Select any number of tiles and click Inspect to browse or copy their exact coordinates.
+
+        • Use File → Export Figure to choose PDF or SVG.
+
+        • See your favourite tile and hand placement counts in Settings → Lifetime.
 
         • The Dock icon changes December 23 through January 2. Choose Appearance for the optional Cheer skin.
         """

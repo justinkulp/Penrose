@@ -17,9 +17,11 @@ struct WorkspaceTabItem: Identifiable, Equatable, Codable {
         let turn: Int
         let mirrored: Bool
         let selection: IndexSet
+        let groupPivot: Vertex?
         let viewport: TableView.Viewport?
         let analysis: Bool
         let inference: AmmannInference
+        let autoComplete: Bool
     }
 
     struct Change {

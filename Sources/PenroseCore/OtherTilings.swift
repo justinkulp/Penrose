@@ -47,6 +47,7 @@ public enum OtherTilings {
             var child = cut.inflated
             var seen = Set<Tile>()
             result = try tiles.flatMap { tile -> [Tile] in
+                try Task.checkCancellation()
                 let sides = tile.edges.map { Edge(a: scaled($0.a), b: scaled($0.b), tag: 0, direction: $0.direction) }
                 return try child.flood(from: sides[0].a) { candidate in
                     let other = candidate.edges
@@ -57,9 +58,11 @@ public enum OtherTilings {
         // Completing the outermost children can seal a one-tile notch
         // just outside the scaled boundary. Include that face if the
         // input was hole-free and the entire oriented rim agrees.
+        try Task.checkCancellation()
         if HoleSolver.holes(in: tiles).isEmpty {
             let board = Patch(result)
             for hole in HoleSolver.holes(in: result) where hole.edges.count <= 6 {
+                try Task.checkCancellation()
                 let side = hole.edges[0].reversed
                 let kinds = Kind.allCases.filter { $0.family == family }
                 let rim = Set(hole.edges)

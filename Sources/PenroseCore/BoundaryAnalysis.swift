@@ -1,5 +1,12 @@
 import Foundation
 
+/// An existing contradiction, a disagreement between forced candidates,
+/// or an exposed edge for which line constraints rule out every local fit.
+public enum LineConflictSite: Sendable {
+    case crossing(Tile, Tile, CGPoint, CGPoint, proposed: Bool)
+    case blocked(Edge)
+}
+
 /// One pass over a patch's exposed edges, including boundaries of holes.
 /// "Forced" means one local fit remains after any requested line tests.
 public struct BoundaryAnalysis: Sendable {
@@ -17,6 +24,7 @@ public struct BoundaryAnalysis: Sendable {
     public let lineMoves: [Tile]
     /// Inconsistent board, impossible continuation or incompatible forced lines.
     public let lineConflict: Bool
+    public let conflictSites: [LineConflictSite]
     /// Only exterior analysis isolates conflicts and returns a filtered batch.
     public let exterior: ExteriorReport?
     public var canPlace: Bool {
@@ -127,11 +135,19 @@ public struct BoundaryAnalysis: Sendable {
             lineBlockedEdges = []
             lineMoves = []
             lineConflict = false
+            conflictSites = []
             forcedConflict = false
             exterior = nil
             return
         }
 
+        var sites = [LineConflictSite]()
+        if report == nil {
+            if inconsistent, let lines { sites += lines.witnesses(in: tiles, proposed: false) }
+            if lineClash, let batch { sites += batch.witnesses(in: unique, proposed: true) }
+            sites += rejected.map(LineConflictSite.blocked)
+        }
+        conflictSites = sites
         forcedConflict = incompatible
         lineConflict = inconsistent || !rejected.isEmpty || lineClash
         exterior = report

@@ -5,10 +5,11 @@ import UniformTypeIdentifiers
 import PenroseCore
 
 enum Tool: String, CaseIterable {
-    case place = "Place", erase = "Erase", pan = "Pan"
+    case place = "Place", select = "Select", erase = "Erase", pan = "Pan"
     var icon: String {
         switch self {
         case .place: return "plus.diamond"
+        case .select: return "rectangle.dashed"
         case .erase: return "eraser"
         case .pan: return "hand.raised"
         }
@@ -76,14 +77,16 @@ struct Workspace: Codable, Equatable {
     // Per-board choice. Absent in older documents, which use A1 by default.
     private var octagonalA1: Bool?
     private var socolarA1: Bool?
-    var refined: Bool {
-        get {
-            switch family {
-            case .octagonal: return octagonalA1 ?? true
-            case .socolar: return socolarA1 ?? true
-            default: return false
-            }
+    func usesA1(_ family: Family) -> Bool {
+        switch family {
+        case .octagonal: return octagonalA1 ?? true
+        case .socolar: return socolarA1 ?? true
+        default: return false
         }
+    }
+
+    var refined: Bool {
+        get { usesA1(family) }
         set {
             if family == .octagonal { octagonalA1 = newValue }
             if family == .socolar { socolarA1 = newValue }
@@ -151,6 +154,7 @@ struct Workspace: Codable, Equatable {
 }
 
 @MainActor final class Studio: ObservableObject {
+    let clusterIndicator = ClusterIndicator()
     @Published private var tabs: [WorkspaceTab]
     @Published private var active: WorkspaceTab
     private let session: TabSession?
@@ -173,7 +177,10 @@ struct Workspace: Codable, Equatable {
     var canFlip: Bool { selectedIndices.count <= 1 && canvas?.isPasting != true && (selected?.kind ?? brush).canMirror }
     var isFlipped: Bool { selected?.mirrored ?? brushMirrored }
     @Published var tool: Tool = .place
-    @Published var selectedIndices = IndexSet()
+    private var groupPivot: Vertex?
+    @Published var selectedIndices = IndexSet() {
+        didSet { if selectedIndices != oldValue { groupPivot = nil } }
+    }
     var selection: Int? {
         get { selectedIndices.count == 1 ? selectedIndices.first : nil }
         set { selectedIndices = newValue.map { IndexSet(integer: $0) } ?? [] }
@@ -186,8 +193,21 @@ struct Workspace: Codable, Equatable {
     // Index only the newly decided edges. Pointer movement never has to
     // scan all forced moves or repeat the line analysis.
     private(set) var inferredFits = [PenroseCore.Edge: Tile]()
+    private(set) var conflictIndex: Int?
+    func nextConflict() {
+        guard let sites = analysis?.conflictSites, !sites.isEmpty else { return }
+        let index = ((conflictIndex ?? -1) + 1) % sites.count
+        conflictIndex = index
+        canvas?.reveal(sites[index], position: index + 1, total: sites.count)
+    }
+
     @Published private(set) var analysis: BoundaryAnalysis? {
         didSet {
+            if conflictIndex != nil && hint.hasPrefix("Conflict ") {
+                hint = ""
+                hintIsError = false
+            }
+            conflictIndex = nil
             inferredFits.removeAll()
             guard let analysis, analysis.canPlace,
                   !analysis.lineForcedEdges.isEmpty else { return }
@@ -201,36 +221,78 @@ struct Workspace: Codable, Equatable {
     }
     @Published private(set) var analysisEnabled = false
     @Published private(set) var inference: AmmannInference = .off
+    @Published private(set) var isAutoCompleting = false
+    @Published private(set) var completionPaused = false
+    @Published var autoComplete = false {
+        didSet {
+            guard analysisEnabled, autoComplete != oldValue else { return }
+            if autoComplete, inference == .off, AmmannInference.all.supports(family) {
+                showAnalysis(true, extrapolating: .all)
+            } else if !autoComplete {
+                completionPaused = false
+                if isAutoCompleting { showAnalysis(true, extrapolating: inference) }
+            }
+        }
+    }
+
     private var analysisTask: Task<Void, Never>?
 
-    func showAnalysis(_ enabled: Bool, extrapolating mode: AmmannInference = .off) {
+    func showAnalysis(_ enabled: Bool, extrapolating mode: AmmannInference = .off, completing: Bool = false) {
         analysisTask?.cancel()
         analysisTask = nil
         analysisEnabled = enabled
+        if !enabled { autoComplete = false }
+        isAutoCompleting = enabled && completing && autoComplete
+        completionPaused = false
         let method = enabled && mode.supports(family) ? mode : .off
         inference = method
         analysis = nil
         guard enabled else { return }
         let input = tiles
-        if input.count < 64 {
+        let cascade = isAutoCompleting
+        if input.count < 64 && !cascade {
             analysis = BoundaryAnalysis(input, extrapolating: method)
             return
         }
         // A move, undo, family change or closing the bar invalidates this pass.
         let worker = Task.detached(priority: .userInitiated) {
-            BoundaryAnalysis(input, extrapolating: method)
+            var board = input
+            var report = BoundaryAnalysis(input, extrapolating: method)
+            var rounds = 0
+            // A forced exterior can keep growing. Stop only between complete batches.
+            while cascade && report.canPlace && !Task.isCancelled {
+                if rounds >= 128 || board.count - input.count + report.moves.count > 10_000 { break }
+                board.append(contentsOf: report.moves)
+                rounds += 1
+                report = BoundaryAnalysis(board, extrapolating: method)
+            }
+            return (board, report)
         }
         analysisTask = Task { [weak self] in
             let result = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: { worker.cancel() }
-            guard !Task.isCancelled else { return }
-            self?.analysis = result
+            guard !Task.isCancelled, let self else { return }
+            // The initiating placement already recorded the undo state. Publish all
+            // rounds together, preserving display changes and the pasted selection.
+            if result.0.count > input.count {
+                self.document.tiles = result.0
+                self.preferences.lifetime.checkComposition(result.0)
+                self.reloadCanvas(fit: false)
+            }
+            self.completionPaused = cascade && result.1.canPlace
+            self.isAutoCompleting = false
+            self.analysis = result.1
         }
     }
 
+    func continueCompletion() {
+        guard autoComplete, completionPaused, let analysis, analysis.canPlace else { return }
+        place(analysis.moves)
+    }
+
     func placeForced(all: Bool) {
-        guard let a = analysis, a.canPlace else { return }
+        guard !isAutoCompleting, let a = analysis, a.canPlace else { return }
         edit(tiles + (all ? a.moves : [a.moves[0]]))
     }
 
@@ -254,7 +316,14 @@ struct Workspace: Codable, Equatable {
     @Published var holesVisible = false
     @Published var decapodVisible = false
     @Published var operation: PatchOperation?
-    @Published var inspection: Tile?
+    @Published var inspection: [Tile]?
+
+    func inspectSelection() {
+        guard !selectedIndices.isEmpty, inspection == nil else { return }
+        inspection = selectedIndices.map { tiles[$0] }
+        preferences.lifetime.inspect(count: selectedIndices.count)
+    }
+
     var canUndo: Bool { !active.undo.isEmpty }
     var canRedo: Bool { !active.redo.isEmpty }
     let preferences: Preferences
@@ -315,7 +384,7 @@ struct Workspace: Codable, Equatable {
         }
     }
 
-    private func apply(_ state: Workspace, fit: Bool) {
+    private func apply(_ state: Workspace, fit: Bool, completing: Bool = false) {
         let changedFamily = state.family != family
         document = state
         if changedFamily {
@@ -325,7 +394,10 @@ struct Workspace: Codable, Equatable {
         }
         selection = nil
         reloadCanvas(fit: changedFamily || fit)
-        if analysisEnabled { showAnalysis(true, extrapolating: changedFamily ? .off : inference) }
+        if analysisEnabled {
+            let mode: AmmannInference = changedFamily ? (autoComplete ? .all : .off) : inference
+            showAnalysis(true, extrapolating: mode, completing: completing)
+        }
     }
 
     private func reloadCanvas(fit: Bool) {
@@ -336,11 +408,32 @@ struct Workspace: Codable, Equatable {
         canvas?.boardChanged(fit: fit)
     }
 
-    private func commit(_ state: Workspace, fit: Bool = false, includeDisplay: Bool = false) {
+    private func commit(_ state: Workspace, fit: Bool = false, includeDisplay: Bool = false, completing: Bool = false) {
         active.undo.append(.init(state: document, fit: fit, includeDisplay: includeDisplay))
         if active.undo.count > 150 { active.undo.removeFirst() }
         active.redo.removeAll()
-        apply(state, fit: fit)
+        apply(state, fit: fit, completing: completing)
+        preferences.lifetime.checkComposition(state.tiles)
+    }
+
+    // Called only for a successful click with the brush. Paste, move, forced
+    // batches and history restoration never enter the hand placement count.
+    func placeByHand(_ tile: Tile, mismatch: Bool = false) {
+        place([tile])
+        preferences.lifetime.record(tile.kind, mismatch: mismatch && !document.strict)
+    }
+
+    func place(_ additions: [Tile]) {
+        guard !additions.isEmpty else { return }
+        var state = document
+        state.tiles += additions
+        commit(state, completing: autoComplete)
+    }
+
+    // A hole search runs off the main thread. Its result belongs to one board revision.
+    func placeHoleFill(_ fill: [Tile], for revision: Int) {
+        guard !isAutoCompleting, boardRevision == revision else { return }
+        edit(tiles + fill)
     }
 
     func edit(_ newTiles: [Tile], fit: Bool = false) {
@@ -361,11 +454,13 @@ struct Workspace: Codable, Equatable {
         guard let last = active.undo.popLast() else { return }
         active.redo.append(.init(state: document, fit: last.fit, includeDisplay: last.includeDisplay))
         restore(last)
+        preferences.lifetime.undo(at: boardRevision)
     }
 
     func redo() {
         guard let next = active.redo.popLast() else { return }
         active.undo.append(.init(state: document, fit: next.fit, includeDisplay: next.includeDisplay))
+        preferences.lifetime.redo(from: boardRevision)
         restore(next)
     }
 
@@ -392,13 +487,13 @@ struct Workspace: Codable, Equatable {
 
     func use(_ newTool: Tool) {
         tool = newTool
-        selection = nil
+        if newTool != .select { selection = nil }
         canvas?.resetInput()
     }
 
     func choose(_ kind: Kind) {
         guard family == kind.family else { return }
-        if canvas?.isPasting == true { canvas?.resetInput() }
+        if tool == .select || canvas?.isPasting == true { canvas?.resetInput() }
         brush = kind
         turn = kind.initialTurn
         brushMirrored = false
@@ -427,6 +522,35 @@ struct Workspace: Codable, Equatable {
         turn = (turn + step + period) % period
         tool = .place
         canvas?.refreshBrush()
+    }
+
+    /// Use a real vertex near the middle of the selection. Retain it while
+    /// turning, even if symmetric polygons relabel their starting corners.
+    func rotateGroup(_ step: Int) {
+        let indices = selectedIndices
+        guard indices.count > 1 else { return }
+        let board = tiles
+        let picked = indices.map { board[$0] }
+        if groupPivot == nil {
+            let middle = picked.reduce(CGPoint.zero) { $0 + $1.center } * (1 / CGFloat(picked.count))
+            groupPivot = picked.lazy.flatMap(\.vertices).min { length($0.point - middle) < length($1.point - middle) }
+        }
+        guard let pivot = groupPivot else { return }
+        let rotated = picked.map { $0.rotatedAround(pivot, by: step) }
+        var rest = TileNeighborhood()
+        for i in board.indices where !indices.contains(i) { rest.insert(board[i]) }
+        let verdict = rest.check(rotated, family: family)
+        guard verdict == .legal || (verdict == .mismatch && !document.strict) else {
+            hint = verdict == .mismatch ? "Cannot rotate  ·  The markings would conflict" :
+                "No room to rotate  ·  Drag the group clear first"
+            hintIsError = true
+            return
+        }
+        var result = board
+        for (i, tile) in zip(indices, rotated) { result[i] = tile }
+        edit(result)
+        selectedIndices = indices
+        groupPivot = pivot
     }
 
     func flip() {
@@ -548,15 +672,11 @@ struct Workspace: Codable, Equatable {
         remember(destination)
     }
 
-    func export(_ format: FigureExporter.Format) {
+    func export(_ initialFormat: FigureExporter.Format = .pdf) {
         guard !tiles.isEmpty else { return }
-        let panel = NSSavePanel()
-        let type: UTType = format == .pdf ? .pdf : .svg
-        panel.allowedContentTypes = [type]
-        panel.nameFieldStringValue = "Penrose." + (format == .pdf ? "pdf" : "svg")
-        panel.title = "Export current patch"
-        panel.prompt = "Export"
+        let panel = FigureExporter.savePanel(initialFormat)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let format = FigureExporter.format(for: url)
         do {
             let data = try FigureExporter.data(tiles, format: format, marks: document.marks,
                                                bars: document.bars, style: preferences.style, refined: document.refined,
@@ -682,8 +802,8 @@ extension Studio {
 
     private var currentEditor: WorkspaceTab.Editor {
         .init(tool: tool, brush: brush, turn: turn, mirrored: brushMirrored,
-              selection: selectedIndices, viewport: canvas?.viewport,
-              analysis: analysisEnabled, inference: inference)
+              selection: selectedIndices, groupPivot: groupPivot, viewport: canvas?.viewport,
+              analysis: analysisEnabled, inference: inference, autoComplete: autoComplete)
     }
 
     private func activate(_ tab: WorkspaceTab) {
@@ -697,9 +817,13 @@ extension Studio {
         brushMirrored = editor?.mirrored ?? false
         tool = editor?.tool ?? .place
         selectedIndices = editor?.selection ?? []
+        groupPivot = editor?.groupPivot
         reloadCanvas(fit: editor?.viewport == nil)
         if let view = editor?.viewport { canvas?.viewport = view }
-        if let editor, editor.analysis { showAnalysis(true, extrapolating: editor.inference) }
+        if let editor, editor.analysis {
+            autoComplete = editor.autoComplete
+            showAnalysis(true, extrapolating: editor.inference)
+        }
         session?.record(tabs, selected: activeTabID)
     }
 

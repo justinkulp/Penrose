@@ -43,14 +43,29 @@ struct TileNeighborhood {
     }
 }
 
+extension Tile {
+    func rotatedAround(_ pivot: Vertex, by step: Int) -> Tile {
+        Tile(kind, at: pivot + (origin - pivot).rotated(by: step), turn: turn + step, mirrored: mirrored)
+    }
+}
+
 /// A paste can translate and rotate, but snapping never changes a tile's
 /// hand or turn. Only the common translation of a free drop is quantized.
 struct PatchStamp {
     static let type = NSPasteboard.PasteboardType("org.penrose.tabletop.tiles")
     private let family: Family
     private var installed = TileNeighborhood()
+    private var boardBounds = CGRect.null
+    // One pose, one stationary board. Only the socket or translation can vary.
+    private final class Memo {
+        var snapped: (delta: Vertex, drop: Placement)?
+        var detached: Verdict?
+    }
+    private var memo = Memo()
     private var sockets = [SIMD2<Int>: [Edge]]()
-    private var shape: [Tile]
+    private(set) var shape: [Tile]
+    private let grip: Int?
+    private let initial: Vertex
     private var boundary: [Edge]
     private var center: CGPoint
 
@@ -60,14 +75,29 @@ struct PatchStamp {
         let snapped: Bool
     }
 
-    init?(_ tiles: [Tile], family: Family, board: [Tile], patch: Patch) {
+    init?(_ tiles: [Tile], family: Family, board: [Tile], patch: Patch, grip: Int? = nil) {
         guard let first = tiles.first, tiles.allSatisfy({ $0.kind.family == family }) else { return nil }
         self.family = family
-        let anchor = first.origin
+        self.grip = grip
+        let anchor = grip.map { tiles[$0].origin } ?? first.origin
+        initial = grip == nil ? .zero(order: family.order) : anchor
         shape = tiles.map { $0.translated(by: .zero - anchor) }
-        center = Self.center(of: shape)
-        boundary = Patch(shape).boundary
-        for tile in board { installed.insert(tile) }
+        if let grip { center = shape[grip].center }
+        else { center = Self.center(of: shape) }
+        let lifted = Patch(shape)
+        boundary = lifted.boundary
+        // A grab is a subset of an already validated board. Its shapes cannot
+        // overlap, so the patch we built for snapping also certifies a clean
+        // internal fit. Clipboard payloads always get the full placement check.
+        if grip != nil, lifted.mismatchedEdges.isEmpty, lifted.mismatchedVertices.isEmpty {
+            memo.detached = .legal
+        }
+        for tile in board {
+            installed.insert(tile)
+            boardBounds = boardBounds.union(CGRect(origin: tile.origin.point, size: .zero))
+        }
+        // Every tile lies within 2.1 edge lengths of its origin.
+        if !boardBounds.isNull { boardBounds = boardBounds.insetBy(dx: -5, dy: -5) }
         for edge in patch.boundary {
             sockets[Self.cell(edge.b.point), default: []].append(edge)
         }
@@ -82,10 +112,13 @@ struct PatchStamp {
     }
 
     mutating func rotate(_ step: Int) {
-        shape = shape.map { tile in
-            Tile(tile.kind, at: tile.origin.rotated(by: step), turn: tile.turn + step, mirrored: tile.mirrored)
-        }
-        center = Self.center(of: shape)
+        let prior = memo.detached
+        memo = Memo()
+        memo.detached = prior
+        let zero = Vertex.zero(order: family.order)
+        shape = shape.map { $0.rotatedAround(zero, by: step) }
+        if let grip { center = shape[grip].center }
+        else { center = Self.center(of: shape) }
         boundary = Patch(shape).boundary
     }
 
@@ -115,15 +148,35 @@ struct PatchStamp {
     func placement(at point: CGPoint, scale: CGFloat, free: Bool) -> Placement {
         let shift = point - center
         let snapped = free ? nil : snap(shift, magnet: min(0.26, max(0.11, 17 / scale)))
+        if let snapped, let saved = memo.snapped, saved.delta == snapped { return saved.drop }
         let tiles: [Tile]
         if snapped == nil, shape.count == 1 {
             // Share the brush's exact quarter-turn pivot for marked squares.
             let tile = shape[0]
             tiles = [.floating(tile.kind, turn: tile.turn, mirrored: tile.mirrored, center: point)]
         } else {
-            let delta = snapped ?? Vertex.near(shift, order: family.order)
+            // Quantize the displacement from the grab, never an existing lattice position.
+            let delta = snapped ?? (initial + Vertex.near(shift - initial.point, order: family.order))
             tiles = shape.map { $0.translated(by: delta) }
         }
-        return Placement(tiles: tiles, verdict: installed.check(tiles, family: family), snapped: snapped != nil)
+        let verdict: Verdict
+        if snapped == nil, tiles.count > 1,
+           boardBounds.isNull || !tiles.contains(where: { boardBounds.contains($0.origin.point) }) {
+            // Disjoint rigid translations preserve every internal incidence.
+            // Always recheck coordinate limits, which depend on translation.
+            if !tiles.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) {
+                verdict = .blocked
+            } else if let saved = memo.detached {
+                verdict = saved
+            } else {
+                verdict = installed.check(tiles, family: family)
+                memo.detached = verdict
+            }
+        } else {
+            verdict = installed.check(tiles, family: family)
+        }
+        let drop = Placement(tiles: tiles, verdict: verdict, snapped: snapped != nil)
+        if let snapped { memo.snapped = (snapped, drop) }
+        return drop
     }
 }

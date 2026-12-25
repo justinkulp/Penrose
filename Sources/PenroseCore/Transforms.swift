@@ -120,6 +120,7 @@ public enum TilingTransform: Sendable {
     }
 
     private func validate(_ tiles: [Tile], input: Bool = false) throws {
+        try Task.checkCancellation()
         let family = tiles.first?.kind.family
         if family?.isPenrose == false {
             guard tiles.allSatisfy({ $0.kind.family == family }),
@@ -129,7 +130,8 @@ public enum TilingTransform: Sendable {
             }
         }
         var cells = [SIMD2<Int>: [(Tile, CGPoint)]]()
-        for tile in tiles {
+        for (i, tile) in tiles.enumerated() {
+            if i.isMultiple(of: 128) { try Task.checkCancellation() }
             guard tile.kind.family == family else {
                 throw Failure("Transform one tile family at a time.")
             }

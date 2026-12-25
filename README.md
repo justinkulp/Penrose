@@ -20,20 +20,24 @@ Starting with the 0.7.0 GitHub release, choose **Penrose → Check for Updates�
 
 ## First moves
 
-Open **Penrose.app**. Hover over a boundary edge. The highlighted name and translucent shape show what a click will add. Scroll vertically or press **Tab** to cycle through the choices, then click. Reverse the scroll or press **⇧Tab** to go back. For a blank tabletop, use **⌘N**. Undo restores the previous patch.
+Open **Penrose.app**. Hover over a boundary edge. The highlighted name and translucent shape show what a click will add. Scroll vertically or press **Tab** to cycle through the choices, then click. Reverse the scroll or press **⇧Tab** to go back. Press **⌘T** for a blank tab. To clear the current board, click the trash button beside **Patch tools** in the sidebar. Undo restores the patch.
 
-| Action | Control |
+These are the default shortcuts. Use **Settings → Controls** (⌘,) to search, rebind or restore them. Standard editing shortcuts, including cut, copy, paste and undo, stay fixed, as do gestures such as Space-drag to pan and Option for free placement.
+
+| Action | Default control |
 | --- | --- |
 | Pick a tile | Click its picture or press its number (1–5) |
-| Place, erase or pan | P, E or H. With Q/E rotation enabled, X erases. |
-| Select a patch | Click the first tile, then Shift-click to add or remove tiles. ⌘A selects the board. |
-| Copy in the same orientation | ⌘C then ⌘V on a board of the same family. Rotate the preview, then click to place. Esc cancels. Undo removes the copy in one step. |
-| Move a tile | Drag it. An invalid drop returns it to its starting position. |
-| Turn by 36°, 45° or 30° | R or ⇧R. Enable Q (left) and E (right) in Settings → General. A selected tile takes priority. At a snap target, scroll or press Tab to change the fit. |
-| Flip a mirrorable C4 or F4 tile | F on the brush, a selection or a dragged tile. |
+| Place, erase or pan | P, E or H |
+| Select a patch | Press **S**, then click a tile or drag a box from empty space or an unselected tile. The box selects tiles whose centers are inside. Shift-click or Shift-drag to toggle tiles. ⌘A selects the board. Press **P** to return to Place. |
+| Adjust a selection in Place | Shift-click a tile to add or remove it. |
+| Cut, copy or paste | ⌘X cuts and ⌘C copies. ⌘V previews the tiles on a board of the same family. Click to place. Undo reverses a cut or paste in one step. |
+| Move a tile or group | Drag any selected tile. An invalid drop or Esc leaves the original group in place. A move keeps the clipboard intact. |
+| Check the clipboard | The tab bar shows the latest Penrose cut or copy until the clipboard changes. A moving or pasted group temporarily takes its place. Hover for a breakdown by kind. |
+| Rotate by 36°, 45° or 30° | **R** rotates left and **⇧R** rotates right. Use them on the brush, a selected tile or group, during a drag, or on a paste preview. A stationary group turns around the vertex nearest its mean tile center. A dragged group turns around the grabbed tile. At a snap target, scroll or press Tab to change the fit. |
+| Flip a mirrorable C4 or F4 tile | F on the brush, one selected tile or a dragged tile. |
 | Place freely | Hold Option to suspend snapping |
 | Remove a tile | Select it and press Delete, or right-click |
-| Inspect or copy exact coordinates | Right-click → Inspect, or select and press I |
+| Inspect one or more tiles | Select the tiles and click **Inspect**, press **I** or right-click a selected tile and choose Inspect. |
 | Cancel a move or clear selection | Esc |
 | Toggle markings or lines | M or A |
 | Pan | Drag either scrollbar, hold Space and drag or scroll, or use two fingers away from placement choices. Space-scroll pans even over a choice. |
@@ -42,7 +46,10 @@ Open **Penrose.app**. Hover over a boundary edge. The highlighted name and trans
 | New workspace tab | Click **+** or press ⌘T |
 | Next or previous tab | ⌃Tab or ⌃⇧Tab. Drag the tabs to change their order. |
 | Save the active tab as JSON or open files in tabs | ⌘S and ⌘O |
-| Help | ⌘/ |
+| Export the current patch | ⌘P opens the PDF and SVG options |
+| Help | ⌘/ opens the guide and current shortcuts |
+
+**Inspect** shows exact vertex coordinates, rotation and edge markings. For a group, it also counts tiles by species and distinct vertices. Click a numbered tile in the list to see its details. Copy one tile’s coordinates as four integer columns or use **Copy all** for a tab-separated table (TSV) with tile numbers, kinds, lattice orders, rotations, flip states and labeled vertices. Shared vertices appear once per incident tile so you can reconstruct each polygon.
 
 On launch, **See Updates** opens the notes for this build. From there you can view the GitHub releases in a local build or check for updates in a Sparkle build. Dismiss the welcome with × or start editing.
 
@@ -50,21 +57,31 @@ Each **tab** is a separate workspace with all seven boards. Press **⌘T** for a
 
 Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Click a file to open it in a tab. If it’s already open, Penrose selects that tab and keeps its edits. To reload the file from disk, use **File → Revert to Saved**. You can undo a reload. Press ⌘B again to hide the browser. Expanded folders stay open and the active tab’s file is highlighted. You can also use **File → Open Recent** or drop files or a folder onto the window.
 
-Use **Examples** at the top of the sidebar to load a sample. **Appearance** opens the tile colors, outlines and line options. **Settings → General** (⌘,) controls scroll cycling, Q/E rotation, contextual tips and **Show shortcut labels**. Hide the key labels for a quieter toolbar and palette. Shortcuts and tooltips still work. Tips for navigation, examples, cycling and decapods retire after you use those controls.
+Use **Examples** at the top of the sidebar to load a sample.
+
+Open **Appearance** beside **Markings** or in Settings (⌘,).
+
+- **All boards** controls outline width, the dot grid and Cheer mode.
+- **Tiling colors** opens on the current family. Each tile shape has its own fill. One line palette spans all shapes in that family. Pick colors by direction, or by pattern for Boyle’s C4 and F4. **Monochrome** temporarily draws that family’s lines in black.
+- **Reset Tiling Colors** restores just that family’s fills and lines. **Reset All** restores every appearance setting. Colors apply across tabs and to figure exports on this Mac. Penrose lightens fills when lines are visible.
+
+**Settings → General** (⌘,) controls scroll cycling, contextual tips and **Show shortcut labels**. Hide the key labels for a quieter toolbar and palette. Shortcuts and tooltips still work. Tips for navigation, examples, cycling and decapods retire after you use those controls.
 
 The **Festive Dock icon** defaults to Automatic from December 23 through January 2 inclusive, in local time. **Appearance → Cheer mode** independently enables trees on thick rhombs, holly on thin rhombs and the gingerbread tabletop. The skin starts off unless you previously chose On. Seasonal artwork stays out of saved files and vector exports.
 
 Expand **Statistics** for counts by tile type, holes, exposed edges, edge and vertex defects, and covered area. A hole is a bounded empty region. For an edge-to-edge board with C connected components, V vertices, E edges and T tiles, the count is E − V + C − T. Point contacts connect components. Exposed edges include hole rims. Area uses the actual polygons, with a long kite or dart edge, an uncut parent edge for C4/F4, or an ordinary tile edge as one unit.
 
+**Settings → Lifetime** tracks hand placements on this Mac starting with this build. See your favourite tiles, counts across all 19 tile kinds and six visible achievement goals. Hover over a tile for its count. Pasted and automatically placed tiles do not count. Undo leaves the lifetime total unchanged. You can pause counting and achievements or reset both without affecting your boards.
+
 Penrose restores your open tabs, their order and unsaved boards on launch. Use ⌘S to keep a separate file. Choosing an example replaces only the current board in the active tab. Older two- and five-board JSON files still open. Missing boards start with a sample on first use. This build reads the previous autosave on first use and writes a separate one. Visiting C4 or F4 creates a version 3 workspace which Penrose 0.7 cannot open. Save under a new name if you need to keep the earlier format.
 
-Use **File → Export PDF** (⇧⌘E), **Export SVG** or the export icon to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
+Choose **File → Export Figure…** (⌘P) or click the export icon, then select **PDF** or **SVG** to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
 ## Patch tools
 
 Use the Patch menu or the **Patch tools** button. Preview original, overlay and result before committing. Undo restores the previous workspace.
 
-- **Inflate by φ** (Penrose) enlarges the patch and subdivides it into unit tiles of the same family. The dashed overlay traces the original edges after scaling. Completing boundary tiles can extend the result beyond this outline.
+- **Inflate** (⇧⌘I) repeats the single-step operation 1–12 times. The dashed overlay traces the original patch scaled by λⁿ, where λ is the family’s inflation factor and n is the number of steps. Each step completes whole tiles at the rim. Multi-step previews stop at 100,000 tiles or if a step fails. The board changes only when you accept the result. ⌘Z undoes the whole batch.
 - **Convert** maps rhombs to kites and darts at unit scale. Each thick rhomb yields a dart. Each single arrow becomes a kite axis. The inverse recovers a thick rhomb from each dart and a thin rhomb from each short side shared by two kites. It omits ambiguous unpaired half-kites on the rim.
 - **Convert to rhombs (×φ)** scales P2 first. Each long side becomes a thick rhomb diagonal, and each kite adds a thin rhomb. This works even on an isolated kite.
 - **Ammann–Beenker ↔ Boyle’s C4** cuts the square and rhomb corners and inserts an octagon at each vertex. The inverse restores the parent faces.
@@ -75,10 +92,15 @@ The preview reports conflicting completions. Applying a conversion replaces the 
 
 **Show forced moves and dead ends** (⌘G) checks the exposed edges, including holes. A green plus indicates one strict fit and a red cross indicates none. The count deduplicates forced tiles fitting several edges. Place one tile or the current round, then review the updated choices. If forced tiles conflict, the app warns you and disables automatic placement.
 
+Enable **Auto Complete** in that bar to repeat compatible forced rounds after each placement or paste. It starts off in a new tab. Enabling it adds all supported line directions to local matching unless you already chose a line mode. The picker lets you change rules. Moving, cutting, undoing and opening a board never trigger growth. One Undo reverses the placement and every automatic round.
+
+Turn off the switch to cancel a pending calculation and keep the manual placement. Growth pauses before exceeding 128 rounds or 10,000 additions in one action, since some exteriors may keep growing. **Continue** runs another batch with its own Undo.
+
 **Extend Ammann lines** adds a test on P3, P2, C4 and F4. It assumes that known lines continue straight across gaps on a common grid, including between disconnected pieces. Each candidate must carry the lines that cross its interior, and its own lines must agree with existing tiles. C4 and F4 can extrapolate red, blue or both independently of display settings. The two fitted A1 overlays and the square–triangle board retain local forcing only.
 
 - Try **Rhombs → Examples → Star**, then **Patch → Extend Ammann lines**. Arrows alone force zero tiles. Ten indigo edges together force five thin rhombs.
 - Indigo plus signs mark edges reduced to a single fit. **Strict** previews that fit first. Tab still offers the other local choices with a warning. A line conflict pauses automatic placement. Select **Local only** to ignore extrapolation.
+- Click **Line conflict** to center the view on a conflict. Click again to cycle. A glowing line links two shaded tiles. Dashed outlines indicate proposed tiles. A glowing edge means every local fit there fails the line test.
 - This is a necessary consistency test, with floating-point tolerances on line offsets. It cannot guarantee an infinite continuation. A P2 dart’s transverse line may cross the tips of the adjacent kites without requiring an extra bar on an isolated kite.
 
 **Extend around defects** on Penrose rhombs tests exterior growth. Choose **Patch → Build decapod**, leave the center open, then choose **Patch → Extend around defects**. Switch between **Local only**, **Local + lines** and **Exterior lines** on the same patch.
@@ -132,7 +154,7 @@ Latham Boyle developed these two decorated tile sets after his joint work with P
 
 - Snapping tries both faces of an asymmetric tile, including during a drag. **Flip** still chooses a face manually. Option suspends snapping. The smaller vertex polygons are separate pieces. Scroll or press Tab over an open edge to cycle through fits.
 - **M** shows the edge markings. Match the number and direction of arrows, and on F4 the edge colors too. Check every shared segment, including those with color alone.
-- New boards start with both line layers hidden. Select **Off**, **Red**, **Blue** or **Both** under **Markings**. Saved boards retain their layer choices. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors under **Settings → Appearance**.
+- New boards start with both line layers hidden. Select **Off**, **Red**, **Blue** or **Both** under **Markings**. Saved boards retain their layer choices. **A** switches both on or off. The two patterns rotate and move with each tile. Choose their colors separately for each tiling in **Appearance**.
 - **Strict** checks both patterns across contacts and at occupied corners even when hidden. **Defect** allows broken lines. The checks are local and cannot guarantee an infinite continuation.
 - These experimental pieces and markings were reconstructed from reference diagrams. The cut radii are approximated in the lattice, with exact incidence on that lattice. Line offsets have a tolerance of 0.011 parent edges. The regression suite compares the edge symbols independently against the line checks on two-piece attachments.
 

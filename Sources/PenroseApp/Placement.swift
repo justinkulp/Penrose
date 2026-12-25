@@ -85,6 +85,43 @@ struct RhombIndex {
     }
 }
 
+/// Cache exact fits only while the canvas has one unchanged patch. Reset on
+/// edits and on entering or leaving a drag that removes a tile from the patch.
+/// Brush order, handedness, square rotations and pointer scoring stay live.
+final class PreviewFitCache {
+    private struct Key: Hashable {
+        let edge: Edge
+        let kind: Kind
+        let strict: Bool
+    }
+
+    private var fits = [Key: [Tile]]()
+    private var order = [Key]()
+    private var oldest = 0
+
+    func reset() {
+        fits.removeAll(keepingCapacity: true)
+        order.removeAll(keepingCapacity: true)
+        oldest = 0
+    }
+
+    fileprivate func placements(on edge: Edge, kind: Kind, strict: Bool, in patch: Patch) -> [Tile] {
+        let key = Key(edge: edge, kind: kind, strict: strict)
+        if let found = fits[key] { return found }
+        let result = patch.placements(on: edge, kind: kind, strict: strict)
+        // Bound memory when tracing long boundaries, including edges with no fit.
+        if order.count < 1024 {
+            order.append(key)
+        } else {
+            fits.removeValue(forKey: order[oldest])
+            order[oldest] = key
+            oldest = (oldest + 1) % order.count
+        }
+        fits[key] = result
+        return result
+    }
+}
+
 /// Pick a target edge from the pointer or a nearby empty slot. Keep the
 /// complete list for this edge so that Tab never commits a speculative move.
 struct Preview {
@@ -94,7 +131,7 @@ struct Preview {
     var tile: Tile? { choices.isEmpty ? nil : choices[index] }
 
     init(point p: CGPoint, scale: CGFloat, patch: Patch, kind: Kind, turn: Int, mirrored: Bool = false,
-         strict: Bool, dragging: Bool, free: Bool) {
+         strict: Bool, dragging: Bool, free: Bool, fitCache: PreviewFitCache? = nil) {
         let floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
         let magnet = min(0.26, max(0.11, 17 / scale))
         if !free {
@@ -105,7 +142,10 @@ struct Preview {
 
             let kinds = dragging ? [kind] : [kind] + kind.family.kinds.filter { $0 != kind }
             func candidates(_ e: Edge) -> [Tile] {
-                let fits = kinds.flatMap { patch.placements(on: e, kind: $0, strict: strict) }
+                let fits = kinds.flatMap { candidate in
+                    fitCache?.placements(on: e, kind: candidate, strict: strict, in: patch)
+                        ?? patch.placements(on: e, kind: candidate, strict: strict)
+                }
                 let period = kind.matchingOrientationCount
                 if floating.turn >= period {
                     // Attachments are unique by footprint. Preserve the chosen

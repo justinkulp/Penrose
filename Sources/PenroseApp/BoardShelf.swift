@@ -94,7 +94,7 @@ struct BoardShelf: View {
                 Text("Boards").font(.title3.bold())
                 Spacer()
                 IconButton("arrow.clockwise", "Refresh") { studio.libraryRevision += 1 }
-                IconButton("xmark", "Back to tiles  ⌘B") { studio.toggleBoards() }
+                IconButton("xmark", "Back to tiles  \(studio.preferences.controls.label(.boards))") { studio.toggleBoards() }
             }
             HStack {
                 Button("Open…") { studio.open() }
@@ -116,7 +116,7 @@ struct BoardShelf: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text("Drop a board or folder onto the window. Use ⌘B to return to the tile palette.")
+            Text("Drop a board or folder onto the window. Use \(studio.preferences.controls.label(.boards)) to return to the tile palette.")
                 .font(.callout).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
         }.padding(17)
     }

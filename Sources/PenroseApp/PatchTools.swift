@@ -24,14 +24,14 @@ enum PatchOperation: String, Identifiable {
         try preview(input, strict: true).tiles
     }
 
-    func preview(_ input: [Tile], strict: Bool) throws -> (tiles: [Tile], note: String?) {
+    func preview(_ input: [Tile], strict: Bool, steps: Int = 1) throws -> (tiles: [Tile], note: String?) {
         if self == .convert, let family = input.first?.kind.family, !family.isPenrose {
             let conversion = try BoyleConversion.convert(input, strict: strict)
             return (conversion.tiles, conversion.note)
         }
         let operation: TilingTransform
         switch self {
-        case .inflate: operation = .inflate
+        case .inflate: return (try Inflation.run(input, steps: steps), nil)
         case .convert: operation = .convert
         case .scaled: operation = .scaled
         }
@@ -46,7 +46,7 @@ struct PatchActions: View {
             if !studio.family.isBoyle {
                 Button { studio.operation = .inflate } label: {
                     Label(PatchOperation.inflate.title(for: studio.family) + "…", systemImage: "arrow.up.left.and.arrow.down.right")
-                }.keyboardShortcut("i", modifiers: [.shift, .command])
+                }.keyboardShortcut(studio.preferences.controls.menu(.inflate))
             }
             if studio.family == .kites {
                 Button { studio.operation = .scaled } label: {
@@ -62,7 +62,7 @@ struct PatchActions: View {
         Divider()
         Toggle("Show forced moves and dead ends", isOn: Binding(
             get: { studio.analysisEnabled }, set: { studio.showAnalysis($0) }))
-            .keyboardShortcut("g", modifiers: [.command])
+            .keyboardShortcut(studio.preferences.controls.menu(.forced))
         if AmmannInference.all.supports(studio.family) {
             Button("Extend Ammann lines") { studio.showAnalysis(true, extrapolating: .all) }
                 .help("Look for extra forced moves by extending lines across gaps")
@@ -75,7 +75,7 @@ struct PatchActions: View {
             Divider()
             Button { studio.holesVisible = true } label: {
                 Label("Inspect holes…", systemImage: "circle.dashed")
-            }.disabled(studio.tiles.isEmpty)
+            }.disabled(studio.tiles.isEmpty || studio.isAutoCompleting)
         }
         if studio.family.isPenrose {
             Button { studio.learned(.decapod); studio.decapodVisible = true } label: {
@@ -89,67 +89,137 @@ struct TransformSheet: View {
     @ObservedObject var studio: Studio
     let operation: PatchOperation
     @Environment(\.dismiss) private var dismiss
-    @State private var result: [Tile]?
-    @State private var note: String?
-    @State private var problem: String?
+    @State var steps = 1
+    @State private var preview: Preview?
     @State private var layer = 1
     @State private var red = true
     @State private var blue = true
 
+    private struct Request: Equatable {
+        let steps, boardRevision: Int
+    }
+
+    private struct Preview {
+        let request: Request
+        var tiles: [Tile]?
+        var note: String?
+        var problem: String?
+    }
+
+    // Auto Complete may change the source while the sheet is open.
+    private var request: Request { Request(steps: steps, boardRevision: studio.boardRevision) }
+    private var current: Preview? { preview?.request == request ? preview : nil }
+    private var result: [Tile]? { current?.tiles }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text(operation.title(for: studio.family)).font(.title2.bold())
+                Text(operation == .inflate ? "Inflate patch" : operation.title(for: studio.family))
+                    .font(.title2.bold())
                 Spacer()
-                if result != nil {
+                if result != nil || operation == .inflate {
                     Picker("Show", selection: $layer) {
                         Text("Original").tag(0)
                         Text("Overlay").tag(1)
                         Text("Result").tag(2)
                     }.labelsHidden().pickerStyle(.segmented).frame(width: 236)
+                        .disabled(result == nil)
                 }
             }
+            if operation == .inflate { inflationControls }
             if let result {
                 comparison(result)
+            } else if operation == .inflate {
+                // Keep the stepper in place while checking or displaying a size limit.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12).fill(Color.ink.opacity(0.035))
+                    if let problem = current?.problem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Color.warning).padding(24)
+                    } else {
+                        ProgressView("Checking the patch…")
+                    }
+                }.frame(height: 315)
+            } else if let problem = current?.problem {
+                Text(problem).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ProgressView("Checking the patch…").frame(maxWidth: .infinity, minHeight: 160)
+            }
+            if result != nil || operation == .inflate {
                 HStack {
                     Text(counts(studio.tiles))
-                    Image(systemName: "arrow.right").foregroundStyle(Color.quiet)
-                    Text(counts(result)).foregroundStyle(Color.pine)
-                    if layer == 0 ? studio.family.isBoyle : result.first?.kind.family.isBoyle == true {
+                    if let result {
+                        Image(systemName: "arrow.right").foregroundStyle(Color.quiet)
+                        Text(counts(result)).foregroundStyle(Color.pine)
+                    }
+                    if layer == 0 ? studio.family.isBoyle : result?.first?.kind.family.isBoyle == true {
                         Spacer()
                         Toggle("Red lines", isOn: $red).toggleStyle(.checkbox)
                         Toggle("Blue lines", isOn: $blue).toggleStyle(.checkbox)
                     }
                 }.font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Text(explanation).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
-            } else if let problem {
-                Text(problem).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ProgressView("Checking the patch…").frame(maxWidth: .infinity, minHeight: 160)
             }
             HStack {
                 Spacer()
-                Button(result == nil ? "Close" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                if let result {
+                Button(result == nil && operation != .inflate ? "Close" : "Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                if result != nil || operation == .inflate {
                     Button(operation == .inflate ? "Inflate" : "Use converted patch") {
+                        guard let result else { return }
                         studio.acceptTransform(result, red: red, blue: blue)
                         dismiss()
-                    }.keyboardShortcut(.defaultAction)
+                    }.disabled(result == nil).keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(23).frame(width: 600).background(Color.shell)
-        .task {
+        .task(id: request) { [request] in
             let input = studio.tiles, action = operation, strict = studio.document.strict
             do {
-                let output = try await Task.detached(priority: .userInitiated) {
-                    try action.preview(input, strict: strict)
-                }.value
+                if action == .inflate { try await Task.sleep(for: .milliseconds(120)) }
+                let worker = Task.detached(priority: .userInitiated) {
+                    try action.preview(input, strict: strict, steps: request.steps)
+                }
+                let output = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, request == self.request else { return }
                 if output.tiles.first?.kind.family.isBoyle == true { layer = 2 }
-                note = output.note
-                result = output.tiles
-            } catch { problem = error.localizedDescription }
+                preview = Preview(request: request, tiles: output.tiles, note: output.note)
+            } catch {
+                guard !Task.isCancelled, request == self.request else { return }
+                preview = Preview(request: request, problem: error.localizedDescription)
+            }
         }
+    }
+
+    private var totalScale: CGFloat {
+        pow(studio.family.inflation, CGFloat(steps))
+    }
+
+    private var scaleLabel: String {
+        let base = studio.family.scaleLabel
+        guard steps > 1 else { return base }
+        let digits = Array("⁰¹²³⁴⁵⁶⁷⁸⁹")
+        let exponent = String(String(steps).compactMap(\.wholeNumberValue).map { digits[$0] })
+        return (studio.family.isPenrose ? base : "(\(base))") + exponent
+    }
+
+    private var inflationControls: some View {
+        HStack(spacing: 8) {
+            Stepper(value: $steps, in: Inflation.stepRange) {
+                HStack(spacing: 6) {
+                    Text("Steps")
+                    Text(steps.formatted()).fontWeight(.semibold).frame(width: 20, alignment: .trailing)
+                }
+            }.fixedSize().accessibilityLabel("Inflation steps")
+            Spacer()
+            Text("Total scale").foregroundStyle(Color.quiet)
+            Text("\(scaleLabel) ≈ \(Double(totalScale).formatted(.number.precision(.fractionLength(3))))")
+                .fontWeight(.semibold)
+        }
+        .monospacedDigit()
     }
 
     private func counts(_ tiles: [Tile]) -> String {
@@ -158,13 +228,13 @@ struct TransformSheet: View {
 
     private var explanation: String {
         if operation == .inflate {
-            return "The dashed outline shows the original patch scaled by \(studio.family.scaleLabel). Whole tiles complete the rim, so some extend beyond the outline."
+            return "The dashed outline shows the original patch at the total scale. Each step adds whole tiles at the rim, so some extend beyond the outline."
         }
         if operation == .scaled {
             return "The original patch is scaled by φ. Each long side becomes the diagonal of a thick rhomb. This replaces the rhomb board. Undo restores it."
         }
         if !studio.family.isPenrose {
-            let warning = note.map { $0 + " " } ?? ""
+            let warning = current?.note.map { $0 + " " } ?? ""
             let dest = result?.first?.kind.family.title ?? "the destination"
             return warning + "This replaces the " + dest + " board. The source stays available. Undo restores both boards."
         }
@@ -178,8 +248,12 @@ struct TransformSheet: View {
         let toShield = operation == .convert && studio.family == .socolar
         let fromShield = operation == .convert && studio.family == .boyleF4
         let ratio = CGFloat(sqrt((2 + sqrt(3.0)) / 3))
-        let factor: CGFloat = operation != .convert ? studio.family.inflation :
-            (toShield ? ratio : (fromShield ? 1 / ratio : 1))
+        let factor: CGFloat
+        switch operation {
+        case .inflate: factor = totalScale
+        case .scaled: factor = studio.family.inflation
+        case .convert: factor = toShield ? ratio : (fromShield ? 1 / ratio : 1)
+        }
         let twist: CGFloat = toShield ? .pi/12 : (fromShield ? -.pi/12 : 0)
         let original = CGAffineTransform(rotationAngle: twist).scaledBy(x: factor, y: factor)
         let red = red, blue = blue
@@ -277,20 +351,53 @@ struct FitBar: View {
                       ? "Local + lines tests one grid. Exterior lines stop at open decapods and skip conflicting moves."
                       : "Extend Ammann lines across gaps on one grid. Visible lines are independent.")
             }
-            if let info = studio.analysis {
-                counts(info)
+            Toggle("Auto Complete", isOn: $studio.autoComplete)
+                .toggleStyle(.switch).fixedSize()
+                .help(studio.isAutoCompleting
+                      ? "Turn off Auto Complete to cancel this calculation."
+                      : "After each placement, add compatible forced tiles in rounds using the selected rules.")
+            if studio.isAutoCompleting {
+                ProgressView().controlSize(.small)
+                Text("Placing forced tiles…")
                 Spacer(minLength: 0)
-                if info.exterior == nil && (info.lineConflict || info.forcedConflict) {
-                    Text(info.lineConflict ? "Line conflict" : "Forced moves conflict")
-                        .foregroundStyle(Color.warning)
-                        .help("These constraints are inconsistent. Automatic placement is paused.")
+            } else if let info = studio.analysis {
+                let conflict = info.exterior == nil && (info.lineConflict || info.forcedConflict)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { counts(info) }.fixedSize()
+                    if !conflict && !studio.completionPaused {
+                        VStack(alignment: .leading, spacing: 1) { counts(info) }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .labelStyle(.titleOnly).minimumScaleFactor(0.7)
+                    } else {
+                        Color.clear.frame(width: 0)
+                    }
+                }
+                Spacer(minLength: 0)
+                if conflict {
+                    if info.lineConflict && !info.conflictSites.isEmpty {
+                        Button("Line conflict") { studio.nextConflict() }
+                            .fixedSize().foregroundStyle(Color.warning)
+                            .help("Show the next conflict on the board")
+                    } else {
+                        Text(info.lineConflict ? "Line conflict" : "Forced moves conflict")
+                            .fixedSize().foregroundStyle(Color.warning)
+                            .help("These constraints are inconsistent. Automatic placement is paused.")
+                    }
                     if studio.family == .rhombs {
-                        Button("Try exterior") { studio.showAnalysis(true, extrapolating: .exterior) }
+                        Button("Try exterior") { studio.showAnalysis(true, extrapolating: .exterior) }.fixedSize()
                     }
                 } else {
-                    Button("Place one") { studio.placeForced(all: false) }.disabled(!info.canPlace)
-                    Button("Place all") { studio.placeForced(all: true) }.disabled(!info.canPlace)
-                        .help("Place this round of compatible tiles, then recalculate")
+                    if studio.completionPaused {
+                        Text("Paused").fixedSize().foregroundStyle(Color.warning)
+                            .help("Auto Complete paused at its safety limit of 128 rounds or 10,000 added tiles. Continue starts another group of rounds with its own Undo.")
+                    }
+                    Button("Place one") { studio.placeForced(all: false) }.fixedSize().disabled(!info.canPlace)
+                    if studio.completionPaused {
+                        Button("Continue") { studio.continueCompletion() }.fixedSize()
+                    } else {
+                        Button("Place all") { studio.placeForced(all: true) }.fixedSize().disabled(!info.canPlace)
+                            .help("Place this round of compatible tiles, then recalculate")
+                    }
                 }
             } else {
                 ProgressView().controlSize(.small)
@@ -326,11 +433,13 @@ struct FitBar: View {
     }
 
     @ViewBuilder private func counts(_ info: BoundaryAnalysis) -> some View {
-        Label("\(info.moves.count - info.lineMoves.count) local", systemImage: "plus.circle.fill")
-            .foregroundStyle(Color.pine).help("Distinct tiles forced by local contacts")
-        if studio.inference != .off {
-            Text("+ \(info.lineMoves.count) by lines").foregroundStyle(Color.indigo)
-                .help("Additional tiles forced by straight lines. Indigo marks edges narrowed to one fit.")
+        HStack(spacing: 6) {
+            Label("\(info.moves.count - info.lineMoves.count) local", systemImage: "plus.circle.fill")
+                .foregroundStyle(Color.pine).help("Distinct tiles forced by local contacts")
+            if studio.inference != .off {
+                Text("+ \(info.lineMoves.count) by lines").foregroundStyle(Color.indigo)
+                    .help("Additional tiles forced by straight lines. Indigo marks edges narrowed to one fit.")
+            }
         }
         Label("\(info.blockedEdges.count) blocked", systemImage: "xmark.circle.fill")
             .foregroundStyle(info.blockedEdges.isEmpty ? Color.quiet : .warning)

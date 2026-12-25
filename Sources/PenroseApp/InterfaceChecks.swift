@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import PenroseCore
 
 // Run in an isolated, non-restoring workspace with 'swift run Penrose --check-ui'.
@@ -7,6 +8,11 @@ import PenroseCore
 // requiring Accessibility or Screen Recording permissions.
 @MainActor func checkInterface(_ studio: Studio) {
     checkPreferences()
+    checkLifetimeStatistics()
+    checkExportPanel()
+    runInspectionChecks()
+    checkSpeciesColors()
+    checkOctagonalOutlines()
     func require(_ result: Bool, _ name: String) {
         if !result { fputs("Failed: \(name)\n", stderr); exit(1) }
         print("✓ " + name)
@@ -35,6 +41,27 @@ import PenroseCore
         canvas.mouseUp(with: event(.leftMouseUp, b))
     }
     func point(_ tile: Tile) -> CGPoint { canvas.viewPoint(tile.center) }
+    func menuItem(_ title: String) -> NSMenuItem? {
+        guard let menu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { $0.item(withTitle: title) != nil }) else { return nil }
+        // SwiftUI populates a command group lazily when the menu is opened.
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        return menu.item(withTitle: title)
+    }
+    let export = "Export Figure…"
+    require(menuItem(export)?.keyEquivalent == "p" && menuItem(export)?.keyEquivalentModifierMask == .command &&
+            menuItem("Clear Current Board") == nil, "File menu offers Command-P export without Clear")
+    studio.preferences.controls = Controls(overrides: ["export": "⌘d"])
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    let deadline = Date().addingTimeInterval(1)
+    while menuItem(export)?.keyEquivalent != "d", Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    let updated = menuItem(export)?.keyEquivalent
+    require(updated == "d", "Rebinding updates the native File menu (\(studio.preferences.controls.label(.export)), \(updated ?? "none"))")
+    studio.preferences.resetControls()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    require(menuItem(export)?.keyEquivalent == "p", "Restoring defaults restores Command-P")
     require(canvas.bounds.width > 400 && canvas.bounds.height > 300, "Native window and canvas")
     require(TileArt.validateBars(), "Ammann bars in all forty orientations")
     if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -51,6 +78,74 @@ import PenroseCore
             let file = URL(fileURLWithPath: ".build/" + name + ".png")
             try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
         }
+    }
+    do {
+        let stats = LifetimeStatistics(defaults: nil)
+        stats.inspect(count: 100)
+        for _ in 0..<42 { stats.record(.thick) }
+        let panel = NSHostingView(rootView: AchievementsPane(stats: stats)
+            .frame(width: 400).padding(20).background(Color.shell)
+            .foregroundStyle(Color.ink).preferredColorScheme(.light))
+        panel.setFrameSize(panel.fittingSize)
+        panel.layoutSubtreeIfNeeded()
+        require(LifetimeAchievement.allCases.allSatisfy {
+            NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil
+        }, "Every visible goal has an icon")
+        if let image = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) {
+            panel.cacheDisplay(in: panel.bounds, to: image)
+            try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: ".build/achievements.png"))
+        }
+    }
+    let panels: [(String, Family)] = [("appearance", .boyleF4), ("appearance-rhombs", .rhombs),
+                                    ("appearance-socolar", .socolar), ("controls", .rhombs),
+                                    ("lifetime", .rhombs), ("lifetime-empty", .rhombs)]
+    for (name, family) in panels {
+        let prefs = Preferences(restore: false)
+        switch name {
+        case "controls": prefs.selectControls()
+        case "lifetime", "lifetime-empty":
+            prefs.selectLifetime()
+            if name == "lifetime" {
+                for kind in [Kind.thick, .thin, .kite, .octSquare, .octRhomb, .dodecSquare, .triangle,
+                             .c4Octagon, .f4TriangleA, .f4TriangleB, .f4Hexagon] { prefs.lifetime.record(kind) }
+                for _ in 0..<15 { prefs.lifetime.record(.thick) }
+            }
+        default: prefs.selectAppearance(for: family)
+        }
+        prefs.style.setColor(NSColor(srgbRed: 0.44, green: 0.38, blue: 0.72, alpha: 1), for: .f4TriangleB)
+        let pane = NSHostingView(rootView: PreferencePane(preferences: prefs, updates: Updates(), currentFamily: family)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 440, height: 550),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        panel.contentView = pane
+        panel.ignoresMouseEvents = true
+        panel.orderBack(nil)
+        defer { panel.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        panel.setContentSize(pane.fittingSize)
+        pane.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+        require(pane.bounds.height < 680 && pane.bounds.width >= 430, "Settings pane fits " + name)
+        if let bitmap = pane.bitmapImageRepForCachingDisplay(in: pane.bounds) {
+            pane.cacheDisplay(in: pane.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
+        }
+    }
+    do {
+        let prefs = Preferences(restore: false)
+        prefs.dots = false
+        prefs.cheerEnabled = true
+        prefs.style.outlineWidth = 2.25
+        prefs.style.setColor(.systemIndigo, for: .c4Square)
+        prefs.style.setLineColor(.systemOrange, at: 1, for: .boyleC4)
+        let expected = prefs.style
+        prefs.style.setColor(.systemTeal, for: .f4Square)
+        prefs.style.setLineColor(.systemPink, at: 0, for: .boyleF4)
+        prefs.style.setMonochrome(true, for: .boyleF4)
+        prefs.resetColors(for: .boyleF4)
+        let restored = Preferences(snapshot: prefs.snapshot)
+        require(restored.style == expected && !restored.dots && restored.cheerEnabled,
+                "Reset F4 leaves C4, outlines, grid and Cheer unchanged")
     }
     let openEdge = studio.patch.boundary.first { e in
         studio.family.kinds.allSatisfy { !studio.patch.placements(on: e, kind: $0, strict: true).isEmpty }
@@ -121,8 +216,13 @@ import PenroseCore
         }
         studio.start(nil)
         let origin = canvas.viewPoint(.zero)
+        let lifetime = studio.preferences.lifetime
+        let totalBefore = lifetime.total
         click(origin)
         require(studio.tiles.count == 1, "Place a tile")
+        studio.undo()
+        studio.redo()
+        require(lifetime.total == totalBefore + 1, "A hand placement counts exactly once through undo and redo")
         let first = studio.tiles[0]
         require(first.origin == .zero && length(point(first) - origin) < 1, "First tile defines origin")
         let edge = first.edges[0]
@@ -170,6 +270,7 @@ import PenroseCore
         let chosen = canvas.preview?.tile
         click(mid)
         require(studio.tiles.count == 2 && studio.tiles.last == chosen, "Cycle and attach")
+        require(lifetime.total == totalBefore + 2 && lifetime.count(chosen!.kind) > 0, "Credit the actual snapped species")
         let old = studio.tiles
         drag(point(first), point(studio.tiles[1]))
         require(studio.tiles == old, "Reject overlapping drag and restore original")
@@ -190,6 +291,7 @@ import PenroseCore
         for j in 0..<(i ?? 0) { scroll(-1, 4 + Double(j)) }
         click(mid)
         require(!studio.patch.mismatchedEdges.isEmpty, "Place a mismatched tile")
+        require(lifetime.earned.isSuperset(of: [.thisIsFine, .meantToDoThat]), "Defect placement and redo earn their achievements")
         studio.set(\.strict, true)
         studio.undo()
         require(studio.document.strict, "Undo preserves mode")
@@ -273,12 +375,12 @@ import PenroseCore
                     let previousFrame = window.frame
                     window.setContentSize(NSSize(width: 860, height: 622))
                     snapshot("shortcuts-compact")
-                    studio.preferences.qeRotation = true
-                    snapshot("shortcuts-qe")
+                    studio.preferences.controls = Controls(overrides: ["rotateLeft": "l", "rotateRight": "⇧l", "erase": "x"])
+                    snapshot("shortcuts-custom")
                     studio.preferences.showShortcutLabels = false
                     snapshot("shortcuts-hidden")
                     studio.preferences.showShortcutLabels = true
-                    studio.preferences.qeRotation = false
+                    studio.preferences.resetControls()
                     window.setFrame(previousFrame, display: true)
                     RunLoop.main.run(until: Date().addingTimeInterval(0.15))
                 }
@@ -345,20 +447,20 @@ import PenroseCore
             require(studio.turn == 1, "R turns the brush left")
             key("R", code: 15, flags: .shift)
             require(studio.turn == 0, "Shift-R turns the brush right")
-            studio.preferences.qeRotation = true
-            require(studio.preferences.leftKey == "Q" && studio.preferences.rightKey == "E" &&
-                    studio.preferences.shortcut(for: .erase) == "X", "Key labels follow Q/E controls")
+            studio.preferences.controls = Controls(overrides: ["rotateLeft": "l", "rotateRight": "⇧l", "erase": "x"])
+            require(studio.preferences.leftKey == "L" && studio.preferences.rightKey == "⇧L" &&
+                    studio.preferences.shortcut(for: .erase) == "X", "Key labels follow custom controls")
             studio.preferences.showShortcutLabels = false
-            key("e", code: 14)
-            require(studio.turn == family.order - 1 && studio.tool == .place, "E turns the brush right in Q/E mode")
-            key("q", code: 12)
-            require(studio.turn == 0, "Q turns it left")
+            key("L", code: 37, flags: .shift)
+            require(studio.turn == family.order - 1 && studio.tool == .place, "Custom key turns the brush right")
+            key("l", code: 37)
+            require(studio.turn == 0, "Custom key turns the brush left")
             click(canvas.viewPoint(.zero))
             let square = studio.tiles[0]
             click(point(square))
             var turns = Set<Int>()
             for step in 1...family.order {
-                key("q", code: 12)
+                key("l", code: 37)
                 turns.insert(studio.selected?.turn ?? -1)
                 if step.isMultiple(of: quarter) {
                     require(studio.selected?.matchingPose == square, "A quarter turn preserves the exact footprint")
@@ -367,9 +469,9 @@ import PenroseCore
             require(turns == Set(0..<family.order) && studio.selected == square,
                     "Every decorated square turn by keyboard · " + family.title)
             key("x", code: 7)
-            require(studio.tool == .erase, "X selects Erase in Q/E mode")
+            require(studio.tool == .erase, "Custom key selects Erase")
             studio.preferences.showShortcutLabels = true
-            studio.preferences.qeRotation = false
+            studio.preferences.resetControls()
             require(studio.preferences.leftKey == "R" && studio.preferences.rightKey == "⇧R" &&
                     studio.preferences.shortcut(for: .erase) == "E", "Key labels follow classic controls")
             // A Socolar square can attach to a hexagon but not to another square.
@@ -580,6 +682,74 @@ import PenroseCore
     studio.statisticsVisible = false
     studio.showAnalysis(false)
     do {
+        func waitForMoves() {
+            let deadline = Date().addingTimeInterval(6)
+            while studio.isAutoCompleting && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            require(!studio.isAutoCompleting, "Greedy completion finishes")
+        }
+        let seed = Tile(.thick), added = Tile(.thin, turn: 2)
+        studio.edit([seed], fit: true)
+        studio.choose(.thin)
+        studio.showAnalysis(true)
+        require(!studio.autoComplete && studio.inference == .off, "Completion starts off")
+        studio.autoComplete = true
+        require(studio.inference == .all && studio.tiles == [seed], "Enabling lines waits for a placement")
+        guard let edge = seed.edges.first(where: { added.edges.contains($0.reversed) }) else {
+            require(false, "Expected the reference rhombs to share a marked edge")
+            return
+        }
+        let target = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+        canvas.mouseMoved(with: event(.mouseMoved, target))
+        require(canvas.preview?.tile == added, "Aim at a shared rhomb edge")
+        let handCount = studio.preferences.lifetime.total
+        click(target)
+        waitForMoves()
+        require(studio.preferences.lifetime.total == handCount + 1, "Only the triggering click counts during Auto Complete")
+        let expanded = studio.tiles
+        require(expanded.count == 7 && expanded.prefix(2) == [seed, added] && studio.analysis?.canPlace == false,
+                "Two forced rounds grow a clicked pair from 2 to 5 to 7")
+        studio.undo()
+        require(studio.tiles == [seed], "Undo the click and both rounds together")
+        studio.redo()
+        require(studio.tiles == expanded, "Redo the whole completion")
+        studio.undo()
+        studio.place([added])
+        studio.placeHoleFill([added], for: studio.boardRevision)
+        require(studio.tiles == [seed, added] && studio.isAutoCompleting, "Hole fills wait for pending Auto Complete")
+        studio.autoComplete = false
+        require(!studio.isAutoCompleting && studio.tiles == [seed, added], "Turning off cancels the pending rounds")
+        studio.undo()
+        studio.autoComplete = true
+        studio.place([added])
+        studio.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+        require(studio.tiles == [seed] && !studio.isAutoCompleting, "Undo drops stale background results")
+        studio.place([Tile(.thick, at: Vertex(-5, 0, -2, 0))])
+        waitForMoves()
+        require(studio.tiles.count == 2 && studio.analysis?.lineConflict == true, "Auto Complete stops at a line conflict")
+        studio.nextConflict()
+        require(studio.conflictIndex == 0 && studio.hint.contains("Conflict 1"), "Locate the first conflicting line")
+        snapshot("conflict")
+        studio.nextConflict()
+        require(studio.conflictIndex == 1, "Click again to focus the next line")
+        let ring = Decapod.exterior("++-++--+--")
+        let sides = Set(HoleSolver.holes(in: ring)[0].edges.map(\.reversed))
+        let collar = ring.filter { !sides.isDisjoint(with: $0.edges) }
+        studio.edit(Array(collar.dropLast()), fit: true)
+        studio.showAnalysis(true, extrapolating: .exterior)
+        studio.place([collar.last!])
+        waitForMoves()
+        require(studio.tiles.count == 21 && studio.analysis?.exterior?.cores.count == 1 &&
+                studio.analysis?.moves.isEmpty == true, "Exterior completion protects the decapod across rounds")
+        studio.undo()
+        require(studio.tiles == Array(collar.dropLast()), "Undo exterior growth with its triggering placement")
+        studio.showAnalysis(false)
+        require(!studio.autoComplete && studio.conflictIndex == nil, "Closing forced moves resets automatic placement")
+        studio.edit(star, fit: true)
+    }
+    do {
         func awaitExterior() {
             let deadline = Date().addingTimeInterval(6)
             while studio.analysis == nil && Date() < deadline {
@@ -749,8 +919,12 @@ import PenroseCore
     require(holes.count == 1 && holes.first?.edges.count == 10, "Decapod hole inspector")
     if case .filled(let patch) = holes[0].solve(against: studio.tiles) {
         require(patch.count == 10, "Ten-tile local filling")
-        studio.edit(studio.tiles + patch)
+        let revision = studio.boardRevision
+        studio.placeHoleFill(patch, for: revision)
         require(HoleSolver.holes(in: studio.tiles).isEmpty, "Closed decapod")
+        let closed = studio.tiles
+        studio.placeHoleFill(patch, for: revision)
+        require(studio.tiles == closed, "A stale hole fill cannot duplicate tiles on a changed board")
     } else { require(false, "Cartwheel must be fillable") }
     studio.undo()
     studio.undo()
@@ -778,8 +952,8 @@ import PenroseCore
                 let redID = "id=\"ammann-red\"", blueID = "id=\"ammann-blue\""
                 require(source.contains(redID) && source.contains(blueID), "Export both patterns · " + family.title)
                 var style = TileStyle()
-                style.setBarColor(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), red: true)
-                style.setBarColor(NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), red: false)
+                style.setLineColor(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), at: 0, for: family)
+                style.setLineColor(NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), at: 1, for: family)
                 for red in [true, false] {
                     let data = try FigureExporter.data(tiles, format: .svg, marks: false, bars: true,
                         style: style, redBars: red, blueBars: !red)
@@ -1048,7 +1222,32 @@ import PenroseCore
     invalid.rhombs = [Tile(.thin), Tile(.thin)]
     let accepted = try? Workspace.read(JSONEncoder().encode(invalid))
     require(accepted == nil, "Refuse overlapping file")
-    checkPatchStamp(studio, canvas, click: click, key: key, require: require)
+    checkInflation(studio, snapshot: { snapshot($0, sheet: $1) }, require: require)
+    checkSelectionTool(studio, canvas, click: click, key: key, event: event,
+                       snapshot: { snapshot($0) }, require: require)
+    let totalBeforeStamp = studio.preferences.lifetime.total
+    checkPatchStamp(studio, canvas, click: click, key: key, event: event,
+                    snapshot: { snapshot($0) }, require: require)
+    require(studio.preferences.lifetime.total == totalBeforeStamp, "Pastes, rotations and moves add no lifetime placements")
+    studio.switchTo(.boyleF4)
+    studio.start(Example.choices(.boyleF4)[0])
+    studio.selection = nil
+    key("i", code: 34)
+    require(studio.inspection == nil, "Inspect requires a selection")
+    studio.selectedIndices = IndexSet(integersIn: studio.tiles.indices)
+    let selected = studio.tiles
+    key("i", code: 34)
+    require(studio.inspection == selected && selected.count > 1, "I inspects a whole selected patch in board order")
+    snapshot("inspect-patch", sheet: true)
+    studio.inspection = nil
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    studio.selection = 0
+    studio.preferences.controls = Controls(overrides: ["inspect": "j"])
+    key("j", code: 38)
+    require(studio.inspection == [selected[0]], "Custom Inspect binding opens one tile")
+    snapshot("inspect-single", sheet: true)
+    studio.inspection = nil
+    studio.preferences.resetControls()
     print("All tabletop checks passed.")
     exit(0)
 }
