@@ -5,24 +5,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Penrose</title>
         <sparkle:bundleIdentifier>org.penrose-tabletop.Penrose</sparkle:bundleIdentifier>
         <item>
-            <title>0.9.2</title>
-            <pubDate>Thu, 24 Dec 2026 20:45:57 -0500</pubDate>
-            <sparkle:version>14</sparkle:version>
-            <sparkle:shortVersionString>0.9.2</sparkle:shortVersionString>
+            <title>0.9.3</title>
+            <pubDate>Thu, 24 Dec 2026 21:59:19 -0500</pubDate>
+            <sparkle:version>15</sparkle:version>
+            <sparkle:shortVersionString>0.9.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.2
+            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.3
 
-• Copy a tile or a patch in its current orientation. Shift-click to select more tiles, press ⌘C then ⌘V, rotate the preview with Q or E and click to place it. Esc cancels. Undo removes the whole copy.
-• Use Patch → Convert to go between Ammann–Beenker and Boyle’s C4, or between Socolar and Boyle’s F4. Preview the red and blue lines separately. The source board stays available.
-• Socolar squares now rotate through all twelve 30° steps. Boyle’s F4 has one Vertex tile. Press F to flip it. Older boards retain both orientations.
-• Press M for edge and vertex arrows on Ammann–Beenker. Socolar shows projection arrows derived from the dual F4 triangles. Strict mode still checks local vertex stars.
-
-Finite patches can admit several decorations. Check the preview for gaps that may change on conversion. In Defect mode, the reported breaks are one possible fit.
+• Rotation has changed. R turns left and ⇧R turns right, including for groups and paste previews. E now selects Erase. Customize shortcuts in Settings → Controls.
+• Press S and drag a box to select a patch. Cut, copy, move or rotate the whole selection. The tab bar shows what you’re moving or pasting.
+• Click Inspect or press I to explore a selection and copy exact coordinates. Press ⌘P to export a PDF or SVG.
+• Press ⌘G to show forced moves. Turn on Auto Complete to apply compatible rounds after placing or pasting. One Undo reverses the whole move. Click Line conflict to see where the lines disagree.
+• Preview up to 12 inflation steps on supported boards. Local checks cannot guarantee that a patch extends indefinitely.
+• Set tile fills and Ammann line colors for each tiling in Appearance.
+• Open Settings → Lifetime to see your favourite tile, collection and six achievements. Counting starts with this version and stays on this Mac.
 ]]></description>
-            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.2/Penrose-0.9.2.zip" length="4386300" type="application/octet-stream" sparkle:edSignature="zWD+5MhUvXWGe5ysLwmtQLd/74rinO/6glOvEOG92RcJ31Tpq0eSUe75H35Sd8t/tR0+06AxfyRAOqvocEnBCA=="></enclosure>
+            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.3/Penrose-0.9.3.zip" length="5042695" type="application/octet-stream" sparkle:edSignature="TWcX1guhqq+qRklyAeCEbaB7QuCZpjs08qKGe4WBX+2iixoXHIDQKyyrWUHpZX4cqOJBPOpt0pJlofrxx969DA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: D4sdJ6S2SlkwywRSl5v/0HUoEwXuSsqIq7F0TvljJxpM0X9V6M3Kh2A//E7cFeXald6/fyFbvBchIUBpepF1Cg==
-length: 2113
+edSignature: RQekC+8dHJywR6gzCAYBwAITEbqbLMx+ZWsghZHJYdtwB1HAVDaI7bINJj/fjAE9EdnSrD14NnZKVTaIxd41Cg==
+length: 2198
 -->
