@@ -5,24 +5,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Penrose</title>
         <sparkle:bundleIdentifier>org.penrose-tabletop.Penrose</sparkle:bundleIdentifier>
         <item>
-            <title>0.9.4</title>
-            <pubDate>Fri, 25 Dec 2026 09:44:06 -0500</pubDate>
-            <sparkle:version>16</sparkle:version>
-            <sparkle:shortVersionString>0.9.4</sparkle:shortVersionString>
+            <title>0.9.5</title>
+            <pubDate>Fri, 25 Dec 2026 12:11:38 -0500</pubDate>
+            <sparkle:version>17</sparkle:version>
+            <sparkle:shortVersionString>0.9.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.4
+            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.5
 
-• Dragging or pasting a tile or patch preserves its orientation, face and markings. Use R or ⇧R to rotate, or F to flip a single mirrorable tile during a drag.
-• Ammann–Beenker and Socolar tiles keep their own Ammann lines and arrows when you add or remove neighbors. Broken lines stay visible at the seam. Strict still checks local vertex stars on these boards.
-• Socolar hexagons and rhombs now rotate through all twelve 30° turns. Ammann–Beenker rhombs support all eight 45° turns. Press Tab over an edge to cycle through fits.
-• Large Penrose rhomb boards keep enabled lines and arrows when zoomed out. Auto Complete only adds tiles to the board it analyzed.
+• On Ammann–Beenker and Socolar boards, Strict checks vertex stars, complete vertex keys, edge arrows and A1 lines, even when hidden. Tab cycles through compatible fits. Use Defect to place a deliberate mismatch.
+• Forced moves, Auto Complete and Find Fill on these boards require a unique marked solution. Inflation applies local rules to the tiles already on the board. Fill any desired gaps first.
+• Socolar now shows the published key sectors and edge-arrow directions. Inspect shows full key angles on both boards.
+• Conversions warn about lost markings and changes to holes. The experimental C4 and F4 maps use the source markings and check the return trip when possible.
+• Unreliable line extrapolations pause with an explanation. Dragging a tile back to its starting point preserves its exact position and undo history.
 
-Older boards open in 0.9.4. Save a separate copy before going back to an older version, which can discard the new marking data.
+Saved 0.9.4 boards keep their tile positions and stored markings. Socolar arrows look different under the corrected convention. Previously accepted contacts may now appear as defects and prevent inflation.
 ]]></description>
-            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.4/Penrose-0.9.4.zip" length="5070002" type="application/octet-stream" sparkle:edSignature="onCfXNkR2ZB7+Eba9TqIbcDu9gei9yEFbr29FL6arcr2gFu3Lfp1f+OOxnoVFJCy7RZZsLfNPWxRJ4l04Ak4CA=="></enclosure>
+            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.5/Penrose-0.9.5.zip" length="5290659" type="application/octet-stream" sparkle:edSignature="ig6krPbjtUJRkSmZfLTZy1uS8e/5vcuennxSvTlrxG8ZlMXZbUT4BWW9faC3QnISXFgN4BOf9K8CgxQUvQu6CA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: cIPETpdvHg+9ZOnVIBplVtq/NeHfhvA3f/z95OqVbV132Xdy5LykNbK7zjIoQBxgB+ngSLQS6Y+KQdC73Fq7AQ==
-length: 2034
+edSignature: rCwGMuVVlDY9eS/XvBz+7ZqbyzAE62wgQYVQ5vkWDPxXkmMlxk+u8ln1bunJksvEFEVPKZzTmaWqfjy/ZEuNCw==
+length: 2273
 -->
