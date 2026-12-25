@@ -9,6 +9,9 @@ extension GeometryTests {
         expect(notch.forcedEdges == [dart.edges[1], dart.edges[2]])
         expect(notch.moves == [Tile(.kite, at: base, turn: 6), Tile(.kite, at: base, turn: 4)])
         expect(!notch.forcedConflict && notch.blockedEdges.isEmpty)
+        let limit = BoundaryAnalysis([Tile(.dart, at: Vertex(1 << 48, 0, 0, 0))])
+        expect(!limit.canPlace && limit.moves.isEmpty && limit.precisionWarning != nil)
+        expect(!limit.forcedConflict && !limit.lineConflict && limit.blockedEdges.isEmpty)
 
         // Two 144° corners leave 72°. Both edges require the same thick rhomb.
         let pair = [Tile(.thin), Tile(.thin, turn: 4)]

@@ -38,6 +38,11 @@ final class GeometryTests {
         try suite.ammannChecks()
         try suite.ammannRotationChecks()
         try suite.fixedMarkingChecks()
+        try suite.octagonalSubstitutionChecks()
+        try suite.socolarGlyphChecks()
+        try suite.markedForcingChecks()
+        try suite.inflationChecks()
+        if CommandLine.arguments.contains("--coverage") { try suite.inflationCoverage() }
         suite.newHoleChecks()
         print("Passed \(suite.count) geometry checks.")
     }
@@ -222,6 +227,10 @@ final class GeometryTests {
             }
         }
 
+        let scaled = try image(.scaled, of: kites)
+        let reordered = try TilingTransform.scaled.apply(to: kites.reversed())
+        expect(Set(reordered) == Set(scaled))
+
         let enlarged = try image(.convert, of: rhombs)
         expect(Set(kites).isSubset(of: Set(enlarged)))
         expect(enlarged.count == 20)
@@ -282,7 +291,19 @@ final class GeometryTests {
                 expect((try? TilingTransform.convert.apply(to: sun)) == nil)
             default: expect(false)
             }
+            // A17 fixtures in the integral basis, before rotating or translating.
+            let scaled: [Tile]
+            switch kind {
+            case .kite:
+                scaled = [Tile(.thick, turn: 9), Tile(.thick, turn: 1),
+                          Tile(.thin, at: Vertex(1, 0, 1, 0), turn: 4)]
+            case .dart:
+                scaled = [Tile(.thick, at: Vertex(1, 0, 1, -1), turn: 4),
+                          Tile(.thick, at: Vertex(0, 1, 0, 1), turn: 6)]
+            default: scaled = []
+            }
             for (op, base, offset) in [(TilingTransform.convert, converted, shift),
+                                       (.scaled, scaled, shift.timesPhi),
                                        (.inflate, expanded, shift.timesPhi)] {
                 var rotated = base
                 for t in 0..<10 {
@@ -291,8 +312,12 @@ final class GeometryTests {
                         expect((try? op.apply(to: original)) == nil)
                         continue
                     }
-                    let actual = try op.apply(to: original)
+                    let actual = try image(op, of: original)
                     expect(Set(actual) == Set(rotated.map { $0.translated(by: offset) }))
+                    if op == .convert && kind.family == .rhombs {
+                        let back = try image(.convert, of: actual, covers: false)
+                        expect(back == original)
+                    }
                     rotated = rotated.map { Tile($0.kind, at: rotate($0.origin), turn: $0.turn + 1) }
                 }
             }
@@ -304,10 +329,85 @@ final class GeometryTests {
         let joined = [Tile(.thin), Tile(.thin, at: Vertex(1, 0, 0, 1), turn: 4)]
         for pair in [close, joined] { expect(Patch([pair[0]]).check(pair[1]) == .legal) }
         expect(Patch(joined).boundary.count == 6)
-        for op in [TilingTransform.convert, .inflate] {
+        for op in [TilingTransform.convert, .inflate, .scaled] {
             for invalid in [[], close, joined, [Tile(.thick), Tile(.thick, at: unit(0), turn: 5)],
                             [Tile(.kite), Tile(.dart, turn: 4)], [Tile(.kite), Tile(.thin)]] {
                 expect((try? op.apply(to: invalid)) == nil)
+            }
+        }
+    }
+
+    // A11 can split a bar between several tiles and extend it past the rim.
+    // Merge collinear intervals along its tangent and look for uncovered gaps.
+    private func checkUnitBars(_ input: [Tile], _ output: [Tile]) {
+        let bars = output.flatMap { PenroseBars.segments($0.edges, family: $0.kind.family) }
+        let tolerance: CGFloat = 1e-9
+        for tile in input {
+            let source = PenroseBars.segments(tile.edges, family: tile.kind.family)
+            expect(source.count == (tile.kind.family == .rhombs ? 5 : 3))
+            for line in source {
+                let n = Vertex.unit(line.normal).point
+                func offset(_ p: CGPoint) -> CGFloat { n.x * p.x + n.y * p.y }
+                func along(_ p: CGPoint) -> CGFloat { n.x * p.y - n.y * p.x }
+                let level = offset(line.a)
+                var intervals = [ClosedRange<CGFloat>]()
+                for bar in bars where bar.normal == line.normal {
+                    guard abs(offset(bar.a) - level) < tolerance,
+                          abs(offset(bar.b) - level) < tolerance else { continue }
+                    let a = along(bar.a), b = along(bar.b)
+                    intervals.append(min(a, b)...max(a, b))
+                }
+                let a = along(line.a), b = along(line.b)
+                expect(abs(offset(line.b) - level) < tolerance && abs(a - b) > tolerance)
+                var end = min(a, b)
+                for span in intervals.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                    if span.lowerBound > end + tolerance { break }
+                    end = max(end, span.upperBound)
+                }
+                expect(end >= max(a, b) - tolerance)
+            }
+        }
+    }
+
+    // A17 sends long T→H to the thick diagonal from the double head.
+    // Scaled short edges carry a double arrow in the opposite direction.
+    private func checkScaledArrows(_ kites: [Tile], _ rhombs: [Tile]) {
+        let doubles = rhombs.flatMap(\.edges).filter { abs($0.tag) == 2 }
+            .map { $0.tag > 0 ? $0 : $0.reversed }
+        for edge in kites.flatMap(\.edges) {
+            let forward = edge.tag > 0 ? edge : edge.reversed
+            let t = forward.a.timesPhi, h = forward.b.timesPhi
+            if forward.tag == 1 {
+                expect(rhombs.contains { $0.kind == .thick && $0.origin == t && $0.vertices[2] == h })
+            } else {
+                expect(doubles.contains { $0.a == h && $0.b == t })
+            }
+        }
+    }
+
+    // Interior seams have one bar endpoint per mark on each side.
+    // Count matches by location and normal, independently of signed edge tags.
+    private func checkBarSeams(_ tiles: [Tile]) {
+        var open = [Edge: Tile]()
+        func same(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) < 1e-9 }
+        for tile in tiles {
+            let family = tile.kind.family
+            let bars = PenroseBars.segments(tile.edges, family: family)
+            for edge in tile.edges {
+                guard let neighbor = open.removeValue(forKey: edge.reversed) else {
+                    open[edge] = tile
+                    continue
+                }
+                let other = PenroseBars.segments(neighbor.edges, family: family)
+                let shared = bars.filter { bar in
+                    other.contains { line in
+                        bar.normal == line.normal &&
+                        (same(bar.a, line.a) || same(bar.a, line.b) ||
+                         same(bar.b, line.a) || same(bar.b, line.b))
+                    }
+                }
+                let counts = family == .rhombs ? [3, 2] : [2, 1]
+                expect(shared.count == counts[abs(edge.tag) - 1])
             }
         }
     }
@@ -318,15 +418,24 @@ final class GeometryTests {
     private func image(_ operation: TilingTransform, of tiles: [Tile], covers: Bool = true) throws -> [Tile] {
         let result = try operation.apply(to: tiles)
         let inflate = operation == .inflate
-        let scale = inflate ? (1 + sqrt(5.0)) / 2 : 1.0
+        let scale = operation == .convert ? 1.0 : (1 + sqrt(5.0)) / 2
         for (i, tile) in result.enumerated() {
             expect((tile.kind.family == tiles[0].kind.family) == inflate)
             expect(Patch(Array(result.prefix(i))).check(tile) == .legal)
         }
+        if !inflate { checkBarSeams(result) }
         guard covers else { return result } // A11 inverse omits ambiguous boundary halves.
+        if operation == .convert { checkUnitBars(tiles, result) }
+        if operation == .scaled { checkScaledArrows(tiles, result) }
+        checkCoverage(tiles, by: result, scale: scale)
+        return result
+    }
+
+    @discardableResult
+    func checkCoverage(_ tiles: [Tile], by result: [Tile], scale: Double) -> Int {
         func triangles(_ tile: Tile, _ factor: Double) -> [[Point]] {
             let v = tile.vertices.map { Point($0.point.x, $0.point.y) * factor }
-            return [[v[0], v[1], v[2]], [v[0], v[2], v[3]]]
+            return (1..<(v.count - 1)).map { [v[0], v[$0], v[$0+1]] }
         }
         func cross(_ a: Point, _ b: Point) -> Double { a.x * b.y - a.y * b.x }
         func area(_ p: [Point]) -> Double {
@@ -353,10 +462,11 @@ final class GeometryTests {
             return area(polygon)
         }
         let cover = result.flatMap { triangles($0, 1) }
-        for part in tiles.flatMap({ triangles($0, scale) }) {
+        let parts = tiles.flatMap { triangles($0, scale) }
+        for part in parts {
             let sum = cover.reduce(0) { $0 + intersection(part, $1) }
-            expect(abs(area(part) - sum) < 1e-9)
+            expect(area(part) > 0 && abs(area(part) - sum) < 1e-9, test: "Cover each scaled source triangle")
         }
-        return result
+        return parts.count
     }
 }

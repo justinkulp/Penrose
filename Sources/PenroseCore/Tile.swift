@@ -12,6 +12,7 @@ public enum Family: String, CaseIterable, Codable, Sendable {
     }
 
     public var isBoyle: Bool { self == .boyleC4 || self == .boyleF4 }
+    public var hasA1Markings: Bool { self == .octagonal || self == .socolar }
     public var isPenrose: Bool { self == .rhombs || self == .kites }
 }
 

@@ -16,12 +16,29 @@ public extension Vertex {
 public enum TilingTransform: Sendable {
     case convert, inflate, scaled
 
+    /// Use this entry point before committing an inflation. The geometric
+    /// transform alone cannot convey a disagreement with the source markings.
+    public static func inflationPreview(_ tiles: [Tile]) throws -> (tiles: [Tile], warning: String?) {
+        let family = tiles.first?.kind.family
+        guard family == .octagonal || family == .socolar else {
+            return (try TilingTransform.inflate.apply(to: tiles), nil)
+        }
+        try TilingTransform.inflate.validate(tiles, input: true)
+        let preview = try OtherTilings.inflationPreview(tiles)
+        try TilingTransform.inflate.validate(preview.tiles)
+        return preview
+    }
+
     public func apply(to tiles: [Tile]) throws -> [Tile] {
         guard let family = tiles.first?.kind.family else {
             throw Failure("Place some tiles first.")
         }
         if self == .convert && !family.isPenrose {
-            return try BoyleConversion.convert(tiles).tiles
+            // This convenience API has no confirmation channel. Callers
+            // that can show an uncertain result use BoyleConversion directly.
+            let result = try BoyleConversion.convert(tiles)
+            if let warning = result.warning { throw Failure(warning) }
+            return result.tiles
         }
         try validate(tiles, input: true)
         switch (self, family) {
@@ -123,10 +140,19 @@ public enum TilingTransform: Sendable {
         try Task.checkCancellation()
         let family = tiles.first?.kind.family
         if family?.isPenrose == false {
+            let patch = Patch(tiles)
             guard tiles.allSatisfy({ $0.kind.family == family }),
-                  Patch(tiles).mismatchedVertices.isEmpty else {
+                  patch.incompatibleStars.isEmpty else {
                 throw Failure(input ? "Resolve the incompatible vertex stars first." :
                               "The inflated patch has an incompatible vertex star.")
+            }
+            if family?.hasA1Markings == true {
+                if !patch.mismatchedVertices.isEmpty {
+                    throw Failure("The tiles disagree on a shared vertex key. Inflation stopped to preserve that defect.")
+                }
+                if !patch.mismatchedEdges.isEmpty {
+                    throw Failure("A shared edge has conflicting arrows or A1 lines. Inflation stopped to preserve that defect.")
+                }
             }
         }
         var cells = [SIMD2<Int>: [(Tile, CGPoint)]]()

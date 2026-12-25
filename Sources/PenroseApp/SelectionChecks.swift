@@ -15,9 +15,53 @@ import PenroseCore
         canvas.mouseUp(with: event(.leftMouseUp, b, flags))
     }
 
-    // In the rotated view, the five centers run counterclockwise from the top.
-    studio.switchTo(.rhombs)
+    // A single vertex contact is enough to detect an otherwise invisible
+    // change of lattice coordinates. No shared edge can snap this pair back.
     studio.use(.place)
+    for kind in [Kind.thick, .kite, .octSquare, .dodecSquare, .triSquare, .c4Rhomb, .f4Hexagon] {
+        studio.switchTo(kind.family)
+        let bare = Tile(kind, at: .unit(0, order: kind.family.order), turn: 1, mirrored: kind.canMirror)
+        // Include the stored registration of an isolated imported A1 tile.
+        let held = AmmannGrid.preservingFit([bare], legacy: true)[0]
+        let board = kind == .thick ? [Tile(.thick, turn: 8), held] : [held]
+        studio.edit(board, fit: true)
+        let p = canvas.viewPoint(held.center)
+        let away = p + CGPoint(x: 0, y: 80)
+        let revision = studio.boardRevision
+        for flags: NSEvent.ModifierFlags in [[], .option] {
+            canvas.mouseDown(with: event(.leftMouseDown, p, flags))
+            canvas.mouseDragged(with: event(.leftMouseDragged, away, flags))
+            canvas.mouseDragged(with: event(.leftMouseDragged, p, flags))
+            let home = canvas.preview?.tile
+            canvas.mouseUp(with: event(.leftMouseUp, p, flags))
+            require(home == held && studio.tiles == board && studio.boardRevision == revision,
+                    "Return a drag to its exact origin without an edit · " + kind.family.title)
+        }
+    }
+
+    studio.switchTo(.rhombs)
+    let lone = Tile(.thick)
+    studio.edit([lone], fit: true)
+    studio.selection = 0
+    let revision = studio.boardRevision
+    let emptyPoint = canvas.viewPoint(lone.center) + CGPoint(x: 180, y: 0)
+    drag(emptyPoint, emptyPoint + CGPoint(x: 30, y: 0), .shift)
+    require(studio.boardRevision == revision && studio.selected == lone,
+            "Shift-dragging empty space in Place leaves the board and selection untouched")
+
+    canvas.zoom(by: 3.28 / canvas.scale)
+    let grip = canvas.viewPoint(lone.center)
+    var offered: Tile?
+    drag(grip, grip + CGPoint(x: 36, y: 0)) { offered = canvas.preview?.tile }
+    require(offered != nil && offered != lone && studio.tiles.count == 1 && studio.tiles.first == offered,
+            "Drag a selected tile at low zoom without placing another one")
+    studio.undo()
+    require(studio.tiles == [lone], "Undo the zoomed-out drag once")
+    let edgePoint = canvas.viewPoint((lone.edges[0].a.point + lone.edges[0].b.point) * 0.5)
+    canvas.mouseMoved(with: event(.mouseMoved, edgePoint, []))
+    require(canvas.preview?.edge == lone.edges[0], "Open edges still offer placements at low zoom")
+
+    // In the rotated view, the five centers run counterclockwise from the top.
     let star = [1, 3, 5, 7, 9].map { Tile(.thick, turn: $0) }
     studio.edit(star, fit: true)
     let origin = canvas.viewPoint(.zero)

@@ -27,16 +27,36 @@ public struct BoundaryAnalysis: Sendable {
     public let conflictSites: [LineConflictSite]
     /// Only exterior analysis isolates conflicts and returns a filtered batch.
     public let exterior: ExteriorReport?
+    /// No forcing or conflict verdict when line offsets cannot be resolved.
+    public let precisionWarning: String?
     public var canPlace: Bool {
-        !moves.isEmpty && (exterior != nil || (!lineConflict && !forcedConflict))
+        precisionWarning == nil && !moves.isEmpty && (exterior != nil || (!lineConflict && !forcedConflict))
+    }
+
+    private init(withholding warning: String?, exterior: ExteriorReport? = nil) {
+        precisionWarning = warning
+        self.exterior = exterior
+        forcedEdges = []
+        blockedEdges = []
+        moves = []
+        lineForcedEdges = []
+        lineBlockedEdges = []
+        lineMoves = []
+        lineConflict = false
+        conflictSites = []
+        forcedConflict = false
     }
 
     public init(_ tiles: [Tile], extrapolating mode: AmmannInference = .off) {
         let patch = Patch(tiles)
-        let kinds = Kind.allCases.filter { $0.family == tiles.first?.kind.family }
-        let index = tiles.count > 64 ? Neighborhoods(tiles) : nil
         var report = mode == .exterior && tiles.first?.kind.family == .rhombs
             ? ExteriorReport(patch: patch) : nil
+        if let warning = mode.precisionWarning(for: tiles) {
+            self = Self(withholding: warning, exterior: report)
+            return
+        }
+        let kinds = Kind.allCases.filter { $0.family == tiles.first?.kind.family }
+        let index = tiles.count > 64 ? Neighborhoods(tiles) : nil
         let cores = report?.cores ?? []
         let lines = AmmannIndex(tiles, mode: mode, cores: cores)
         let inconsistent = lines?.conflict == true
@@ -81,6 +101,10 @@ public struct BoundaryAnalysis: Sendable {
                 if seen.insert(choices[0]).inserted { unique.append(choices[0]) }
             }
         }
+        guard unique.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) else {
+            self = Self(withholding: "A forced tile would exceed the coordinate range of a saved board. The round was withheld.", exterior: report)
+            return
+        }
         // A tile may pass every existing constraint, yet conflict with
         // another proposed tile. Withhold BOTH endpoints of every conflict.
         // The result must not depend on boundary enumeration order.
@@ -117,27 +141,18 @@ public struct BoundaryAnalysis: Sendable {
             }
             incompatible = overlap
         } else {
-            // On the unmarked boards, several moves together can invalidate
-            // a star involving one or more existing neighbours.
+            // Several moves together can invalidate a star or disagree
+            // on a new shared key, edge arrow or bar crossing.
             var previous = Neighborhoods(tiles.first?.kind.family.isPenrose == false ? tiles : [])
             incompatible = unique.contains { tile in
                 if Task.isCancelled { return true }
-                let conflict = previous.patch(near: tile.center).check(tile) != .legal
+                if previous.patch(near: tile.center).check(tile) != .legal { return true }
                 previous.insert(tile)
-                return conflict
+                return false
             }
         }
         if Task.isCancelled {
-            forcedEdges = []
-            blockedEdges = []
-            moves = []
-            lineForcedEdges = []
-            lineBlockedEdges = []
-            lineMoves = []
-            lineConflict = false
-            conflictSites = []
-            forcedConflict = false
-            exterior = nil
+            self = Self(withholding: nil)
             return
         }
 
@@ -147,6 +162,7 @@ public struct BoundaryAnalysis: Sendable {
             if lineClash, let batch { sites += batch.witnesses(in: unique, proposed: true) }
             sites += rejected.map(LineConflictSite.blocked)
         }
+        precisionWarning = nil
         conflictSites = sites
         forcedConflict = incompatible
         lineConflict = inconsistent || !rejected.isEmpty || lineClash

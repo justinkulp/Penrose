@@ -121,6 +121,7 @@ extension GeometryTests {
         }
         let nearby = BoundaryAnalysis(larger, extrapolating: .all)
         let translated = BoundaryAnalysis(larger.map { $0.translated(by: far) }, extrapolating: .all)
+        expect(nearby.precisionWarning == nil && translated.precisionWarning == nil)
         expect(!nearby.lineConflict && !translated.lineConflict)
         expect(translated.lineMoves == nearby.lineMoves.map { $0.translated(by: far) })
 
@@ -130,8 +131,64 @@ extension GeometryTests {
         let island = once.map { $0.translated(by: shift2) }
         let first = BoundaryAnalysis([once[0]] + island, extrapolating: .all)
         let last = BoundaryAnalysis(island + [once[0]], extrapolating: .all)
+        expect(first.precisionWarning == nil && last.precisionWarning == nil)
         expect(!first.lineConflict && !last.lineConflict)
         expect(Set(first.moves) == Set(last.moves))
         expect(Set(first.blockedEdges) == Set(last.blockedEdges))
+
+        checkLinePrecision()
+    }
+
+    private func checkLinePrecision() {
+        func checkWithheld(_ tiles: [Tile], _ mode: AmmannInference) {
+            for board in [tiles, Array(tiles.reversed())] {
+                let result = BoundaryAnalysis(board, extrapolating: mode)
+                expect(result.precisionWarning?.isEmpty == false && !result.canPlace)
+                expect(result.moves.isEmpty && result.lineMoves.isEmpty)
+                expect(result.forcedEdges.isEmpty && result.lineForcedEdges.isEmpty)
+                expect(result.blockedEdges.isEmpty && result.lineBlockedEdges.isEmpty)
+                expect(!result.lineConflict && !result.forcedConflict && result.conflictSites.isEmpty)
+                if mode == .exterior {
+                    expect(result.exterior?.cores.count == 2 && result.exterior?.rim.count == 20)
+                    expect(result.exterior?.collisions.isEmpty == true)
+                }
+            }
+        }
+
+        // Previously reversing the two islands changed the answer from
+        // three forced moves to two. The two local dart fits remain usable.
+        let gap = Vertex(1 << 28, 0, 1 << 27, -9)
+        let pair = [Tile(.dart), Tile(.kite, at: gap)]
+        checkWithheld(pair, .all)
+        let local = BoundaryAnalysis(pair)
+        expect(local.precisionWarning == nil && local.canPlace)
+        expect(Set(local.moves) == Set(BoundaryAnalysis([Tile(.dart)]).moves))
+
+        // F_68 − F_69/φ is tiny. The physical gap is still 30,000,
+        // even though the relative coefficients are of order 10¹⁴.
+        let tiny = Vertex(72_723_460_248_141, 0, -117_669_030_460_994, 117_669_030_460_994)
+        let offset = Vertex(30_000, 0, 0, 0) + tiny
+        let safe = BoundaryAnalysis([Tile(.dart), Tile(.kite, at: offset)], extrapolating: .all)
+        expect(safe.precisionWarning == nil && !safe.lineConflict && Set(safe.moves) == Set(local.moves))
+
+        for mode in [AmmannInference.red, .blue, .all] {
+            let f4 = Vertex(1 << 28, 0, 1 << 27, -9, order: 12)
+            checkWithheld([Tile(.f4Hexagon), Tile(.f4Square, at: f4)], mode)
+            let c4 = Vertex(1 << 44, 0, 1 << 43, -9, order: 8)
+            checkWithheld([Tile(.c4Square), Tile(.c4Rhomb, at: c4)], mode)
+        }
+
+        // A huge shift tangent to the vertical bars is harmless when
+        // shared, but can corrupt line cuts between two distant cores.
+        let tangent = Vertex(0, 0, 1 << 46, 1 << 46)
+        let collar = Decapod.exterior("++++++++++")
+        let far = collar.map { $0.translated(by: tangent) }
+        let growth = BoundaryAnalysis(far, extrapolating: .exterior)
+        expect(growth.precisionWarning == nil && growth.canPlace && growth.exterior?.cores.count == 1)
+        expect(growth.moves == BoundaryAnalysis(collar, extrapolating: .exterior).moves.map {
+            $0.translated(by: tangent)
+        })
+        checkWithheld(collar + far, .exterior)
+        checkWithheld([Tile(.thick), Tile(.thin, at: tangent)], .all)
     }
 }

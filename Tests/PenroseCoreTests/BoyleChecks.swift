@@ -20,6 +20,17 @@ extension GeometryTests {
             expect(seed.edges.count == expected.edges)
             expect(lines.filter(\.isRed).count == expected.red, test: "Red bars on \(kind)")
             expect(lines.filter { !$0.isRed }.count == expected.blue, test: "Blue bars on \(kind)")
+            // Boyle & Steinhardt §VI. The two direction stars differ
+            // by π/n. In the shield coordinates the red star is rotated.
+            for mirrored in kind.canMirror ? [false, true] : [false] {
+                for line in Tile(kind, mirrored: mirrored).boyleLines {
+                    let angle = atan2(line.b.y - line.a.y, line.b.x - line.a.x)
+                    let halfStep = line.isRed == (family == .boyleC4) ? 0.0 : 0.5
+                    let index = angle * CGFloat(n) / (2 * .pi) - halfStep
+                    // The C4 corner cuts approximate the ideal radius on the lattice.
+                    expect(abs(index - index.rounded()) < 1e-4, test: "Line direction on \(kind)")
+                }
+            }
             expect(kind.orientationCount == n)
             expect(Tile(kind, turn: n) == seed)
             for turn in 0..<n {

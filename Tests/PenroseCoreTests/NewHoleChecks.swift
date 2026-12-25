@@ -6,17 +6,24 @@ extension GeometryTests {
             Tile(kind, at: side.b, turn: side.reversed.direction)
         }
 
-        func recover(_ rim: [Tile], _ missing: [Tile], word: String? = nil) {
+        func recover(_ rim: [Tile], _ missing: [Tile], word: String? = nil, broken: Bool = false) {
             let ideal = rim + missing
-            expect(Patch(ideal).mismatchedVertices.isEmpty)
+            let proposed = Patch(ideal)
+            expect(proposed.incompatibleStars.isEmpty)
+            expect((!proposed.mismatchedEdges.isEmpty || !proposed.mismatchedVertices.isEmpty) == broken)
             let holes = HoleSolver.holes(in: rim)
             expect(holes.count == 1)
             let hole = holes[0]
             expect(Set(hole.edges) == Set(Patch(missing).boundary))
             expect(HoleSolver.holes(in: rim.reversed()).first?.edges == hole.edges)
             if let word { expect(hole.word == word) }
+            if broken {
+                // The outline and stars admit the missing pieces, but the
+                // independently placed free motifs disagree at this rim.
+                guard case .impossible = hole.solve(against: rim) else { expect(false); return }
+                return
+            }
             guard case .filled(let fill) = hole.solve(against: rim) else { expect(false); return }
-            // A geometric rim cannot identify the missing tile’s A1 pose.
             expect(Set(fill.map(\.matchingPose)) == Set(missing.map(\.matchingPose)))
             var patch = rim
             for tile in fill {
@@ -45,14 +52,36 @@ extension GeometryTests {
                 let rim = center.edges.enumerated().map { i, edge in
                     outside(edge, neighbors[i % neighbors.count])
                 }
-                recover(rim, [center], word: turn == 0 ? word : nil)
+                recover(rim, [center], word: turn == 0 ? word : nil, broken: kind.family.hasA1Markings)
+            }
+        }
+
+        // Cut marked collars from the examples for all 52 decorated turns.
+        // Shift after registering to exercise large, exact coordinates.
+        for family in [Family.octagonal, .socolar] {
+            let sample = AmmannGrid.preservingFit(OtherTilings.example(family))
+            let exterior = Set(Patch(sample).boundary.map(\.a))
+            let shift = Vertex(1 << 42, -1 << 40, 0, 0, order: family.order)
+            for kind in Kind.allCases where kind.family == family {
+                let center = sample.first { $0.kind == kind && exterior.isDisjoint(with: $0.vertices) }!
+                let sides = Set(center.edges.map(\.reversed))
+                let rim = sample.filter { !sides.isDisjoint(with: $0.edges) }
+                for turn in 0..<family.order {
+                    func moved(_ tile: Tile) -> Tile {
+                        Tile(tile.kind, at: tile.origin.rotated(by: turn) + shift, turn: tile.turn + turn)
+                            .carryingMarkings(of: tile)
+                    }
+                    recover(rim.map(moved), [moved(center)])
+                }
             }
         }
 
         // Eight acute rhomb corners, with a square in each exterior notch.
         let octants = (0..<8).map { Tile(.octRhomb, turn: $0) }
         let squares = (0..<8).map { Tile(.octSquare, at: .unit($0, order: 8), turn: $0 - 1) }
-        recover(squares, octants)
+        recover(squares, octants, broken: true)
+        let star = AmmannGrid.preservingFit(squares + octants)
+        recover(Array(star.prefix(8)), Array(star.suffix(8)))
 
         let wheel = stride(from: 0, to: 12, by: 2).map { Tile(.triangle, turn: $0) }
         let collar = Patch(wheel).boundary.map { outside($0, .triSquare) }
@@ -74,7 +103,7 @@ extension GeometryTests {
                 rim.append(outside(e, .dodecSquare))
             }
         }
-        recover(rim, gap)
+        recover(rim, gap, broken: true)
 
         // A 2×1 octagonal hole. Each square alone agrees with the rim and the
         // two squares agree with one another. Together they require 221111 at
@@ -85,9 +114,10 @@ extension GeometryTests {
                           Tile(.octRhomb, at: y - x, turn: 5),
                           Tile(.octRhomb, at: y), Tile(.octRhomb, at: y, turn: 3)]
         let left = Tile(.octSquare, at: .unit(4, order: 8)), right = Tile(.octSquare)
-        expect(Patch(ring).mismatchedVertices.isEmpty)
-        expect(Patch([left]).check(right) == .legal)
-        expect(Patch(ring).check(left) == .legal && Patch(ring).check(right) == .legal)
+        for pieces in [ring, [left, right], ring + [left], ring + [right]] {
+            expect(Patch(pieces).incompatibleStars.isEmpty)
+        }
+        expect(!Patch(ring + [left, right]).incompatibleStars.isEmpty)
         expect(Patch(ring + [left]).check(right) == .mismatch)
         let blocked = HoleSolver.holes(in: ring)
         expect(blocked.count == 1 && blocked[0].edges.count == 6)

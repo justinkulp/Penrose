@@ -11,7 +11,10 @@ extension GeometryTests {
         // and eight outer tips. Neither hand of a cut rhomb is prescribed.
         let zero = Vertex.zero(order: 8)
         let rosette = (0..<8).map { Tile(.octRhomb, turn: $0) }
-        let cut = try convert(rosette)
+        let raw = try BoyleConversion.convert(rosette)
+        expect(raw.warning != nil)
+        expect((try? TilingTransform.convert.apply(to: rosette)) == nil)
+        let cut = raw.tiles
         expect(cut.filter { $0.kind == .c4Rhomb }.count == 8)
         let centers = Set(cut.filter { $0.kind == .c4Octagon }.map(\.origin))
         var expected = Set([zero])
@@ -50,6 +53,7 @@ extension GeometryTests {
         let wrong = [Tile(.c4Square), Tile(.c4Square, at: .unit(0, order: 8), turn: 4)]
         expect(Patch(wrong).mismatchedEdges.count == 1)
         let unmarked = try BoyleConversion.convert(wrong)
+        expect(unmarked.warning != nil)
         expect(unmarked.note != nil && unmarked.tiles.count == 2)
         expect(Patch(unmarked.tiles).boundary.count == 6)
         let close = [Tile(.octSquare), Tile(.octSquare, at: .near(CGPoint(x: 1.11, y: 0), order: 8))]
@@ -145,8 +149,115 @@ extension GeometryTests {
         let rhomb = socolar.first { $0.kind == .dodecRhomb && $0.vertices.contains(.zero(order: 12)) }!
         let missing = socolar.filter { $0 != rhomb }
         let lost = try BoyleConversion.convert(missing)
+        expect(lost.warning != nil)
         expect(lost.note?.contains("1 rhomb") == true)
         let roundTrip = try convert(lost.tiles)
         expect(normalized(roundTrip) == normalized(socolar))
+
+        // Equal orientation and identical marks on each component are
+        // insufficient. One translation must align the entire patch.
+        for distance in [9, 10] {
+            let islands = [Tile(.dodecSquare), Tile(.dodecSquare, at: Vertex(distance, 0, 0, 0, order: 12))]
+            let f4 = try BoyleConversion.convert(islands)
+            let restored = try convert(f4.tiles)
+            let moved = normalized(restored) != normalized(islands)
+            expect(moved == (distance == 10))
+            expect((f4.warning != nil) == moved)
+            if moved { expect(f4.warning?.contains("relative positions") == true) }
+        }
+
+        // The warning about losing arrows must not mask relative movement.
+        let separate = Vertex(6, 0, 0, 0, order: 12)
+        let mixed = [Tile(.dodecSquare), Tile(.dodecRhomb, at: separate),
+                     Tile(.dodecSquare, at: separate, turn: 1)]
+        let warning = try BoyleConversion.convert(mixed).warning
+        expect(warning?.contains("source arrows") == true && warning?.contains("relative positions") == true)
+
+        // All 52 decorated turns, including opposite rhomb tips whose
+        // line segments agree but whose vertex directions can differ.
+        for kind in [Kind.octSquare, .octRhomb, .dodecSquare, .dodecRhomb, .hexagon] {
+            let origin = Vertex(3, -2, 1, 4, order: kind.family.order)
+            for turn in 0..<kind.family.order {
+                try checkMarkedRoundTrip([Tile(kind, at: origin, turn: turn)])
+            }
+        }
+        for patch in [sample, socolar] {
+            let registered = AmmannGrid.preservingFit(patch)
+            try checkMarkedRoundTrip(registered)
+            // A small piece cut from a larger registered patch needs keys
+            // that cannot always be recovered by fitting its outline alone.
+            // Rotate the saved artwork together with each tile.
+            for step in 0..<patch[0].kind.family.order {
+                let rotated = registered.prefix(5).map { tile in
+                    Tile(tile.kind, at: tile.origin.rotated(by: step), turn: tile.turn + step)
+                        .carryingMarkings(of: tile)
+                }
+                try checkMarkedRoundTrip(rotated)
+            }
+        }
+    }
+
+    private func checkMarkedRoundTrip(_ source: [Tile]) throws {
+        let name = "\(source[0].kind) turn \(source[0].turn), \(source.count) tiles"
+        let forward = try BoyleConversion.convert(source)
+        let back = try BoyleConversion.convert(forward.tiles)
+        expect(forward.warning == nil, test: "Forward conversion of \(name)")
+        expect(back.warning == nil, test: "Inverse conversion of \(name)")
+        if source.count > 1 {
+            let replay = try BoyleConversion.convert(back.tiles)
+            let reordered = try BoyleConversion.convert(Array(source.reversed()))
+            let inverse = try BoyleConversion.convert(Array(forward.tiles.reversed()))
+            expect(reordered.warning == nil && inverse.warning == nil, test: "Reverse order preserves verification of \(name)")
+            expect(Set(inverse.tiles) == Set(back.tiles), test: "Reverse order preserves every A1 registration of \(name)")
+            expect(Set(replay.tiles) == Set(forward.tiles), test: "Both Boyle layers survive a return trip")
+            expect(Set(reordered.tiles) == Set(forward.tiles), test: "Reordering the same sample keeps both layers")
+        }
+        let seams = Patch(forward.tiles)
+        expect(seams.mismatchedEdges.isEmpty && seams.mismatchedVertices.isEmpty, test: name)
+        expect(back.tiles.count == source.count, test: name)
+
+        // Remove a single translation for the entire board. Match faces by
+        // exact corners, independent of the chosen first corner or tile order.
+        func anchor(_ tiles: [Tile]) -> Vertex {
+            tiles.flatMap(\.vertices).min {
+                $0.coefficients.lexicographicallyPrecedes($1.coefficients)
+            }!
+        }
+        let shift = anchor(source) - anchor(back.tiles)
+        let aligned = back.tiles.map { $0.translated(by: shift) }
+        var lookup = Dictionary(uniqueKeysWithValues: source.indices.map { (Set(source[$0].vertices), $0) })
+        let before = AmmannGrid(placed: source).decorations
+        let after = AmmannGrid(placed: aligned).decorations
+        func near(_ p: CGPoint, _ q: CGPoint) -> Bool { hypot(p.x - q.x, p.y - q.y) < 1e-8 }
+        for (tile, actual) in zip(aligned, after) {
+            guard let i = lookup.removeValue(forKey: Set(tile.vertices)) else {
+                expect(false, test: "Unexpected footprint in \(name)")
+                return
+            }
+            let expected = before[i]
+            expect(tile.kind == source[i].kind, test: name)
+            expect(expected.arrows.count == source[i].edges.count && actual.arrows.count == tile.edges.count)
+            // The CCW edge fixes both the arrow along it and the key at its start.
+            let marks = Dictionary(uniqueKeysWithValues: zip(source[i].edges, expected.arrows))
+            for (edge, arrow) in zip(tile.edges, actual.arrows) {
+                expect(marks[edge] == arrow, test: "Arrows on face \(i) of \(name)")
+            }
+
+            // Clipping can reverse a segment or change the enumeration order.
+            var unused = actual.segments
+            expect(!expected.segments.isEmpty && unused.count == expected.segments.count, test: name)
+            for line in expected.segments {
+                guard let j = unused.firstIndex(where: {
+                    $0.normal == line.normal &&
+                    ((near($0.a, line.a) && near($0.b, line.b)) ||
+                     (near($0.a, line.b) && near($0.b, line.a)))
+                }) else {
+                    expect(false, test: "A1 endpoints on face \(i) of \(name)")
+                    return
+                }
+                unused.remove(at: j)
+            }
+        }
+        expect(lookup.isEmpty, test: name)
     }
 }

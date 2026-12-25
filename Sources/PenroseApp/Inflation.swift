@@ -10,15 +10,34 @@ enum Inflation {
         init(_ message: String) { errorDescription = message }
     }
 
-    // Reuse the single-step transform exactly, including its boundary completions
-    // and projection fit. The sheet commits only the last successful result.
-    static func run(_ input: [Tile], steps: Int) throws -> [Tile] {
+    // Carry the actual marked result and any warnings through each step.
+    static func run(_ input: [Tile], steps: Int) throws -> PatchOperation.Output {
         guard stepRange.contains(steps) else {
             throw Failure("Choose between 1 and \(stepRange.upperBound) inflation steps.")
         }
         guard let family = input.first?.kind.family else { throw Failure("Place some tiles first.") }
         try Task.checkCancellation()
-        if steps == 1 { return try TilingTransform.inflate.apply(to: input) }
+        var issues = [String]()
+        var previousHoles: Int?
+        func advance(_ tiles: [Tile], step: Int) throws -> [Tile] {
+            let result = try TilingTransform.inflationPreview(tiles)
+            let prefix = steps == 1 ? "" : "Step \(step). "
+            if let warning = result.warning, !issues.contains(where: { $0.hasSuffix(warning) }) {
+                issues.append(prefix + warning)
+            }
+            // Finishing a rim can also seal an open notch into a new hole.
+            let before = previousHoles ?? PatchStatistics(tiles, patch: Patch(tiles)).holes
+            let after = PatchStatistics(result.tiles, patch: Patch(result.tiles)).holes
+            if before != after {
+                issues.append(prefix + "Inflation changes the number of holes from \(before) to \(after).")
+            }
+            previousHoles = after
+            return result.tiles
+        }
+        func output(_ tiles: [Tile]) -> PatchOperation.Output {
+            PatchOperation.Output(tiles: tiles, warning: issues.isEmpty ? nil : issues.joined(separator: " "))
+        }
+        if steps == 1 { return output(try advance(input, step: 1)) }
 
         // Covering the magnified source needs at least N × (min area / max
         // area) × λ^(2k) children, even if every child has maximal area.
@@ -38,7 +57,7 @@ enum Inflation {
             let growth = pow(Double(family.inflation), Double(2 * remaining))
             guard Double(current.count) * areaRatio * growth <= Double(batchLimit) + 1e-6 else { throw tooLarge }
             do {
-                current = try TilingTransform.inflate.apply(to: current)
+                current = try advance(current, step: step)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -48,6 +67,6 @@ enum Inflation {
             guard current.count <= batchLimit else { throw tooLarge }
         }
         try Task.checkCancellation()
-        return current
+        return output(current)
     }
 }

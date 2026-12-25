@@ -38,15 +38,20 @@ struct HolePane: View {
                 }
                 if busy { ProgressView("Searching for a filling…").controlSize(.small) }
                 else if let answer {
+                    let marked = studio.family.hasA1Markings
                     switch answer {
                     case .filled(let fill):
-                        Text("Local fill found  ·  \(fill.count) " + (fill.count == 1 ? "tile" : "tiles"))
+                        Text((marked ? "Unique marked fill" : "Local fill found") + "  ·  \(fill.count) " + (fill.count == 1 ? "tile" : "tiles"))
                             .foregroundStyle(Color.pine)
                     case .impossible:
-                        Text("No strict filling exists with this rim fixed.").foregroundStyle(Color.warning)
+                        Text(marked ? "No filling matches the fixed arrows, keys, A1 lines and vertex stars."
+                                    : "No strict filling exists with this rim fixed.")
+                            .foregroundStyle(Color.warning)
                     case .inconclusive:
-                        Text("Unresolved. The hole contains an island or exceeds the search limits.")
+                        Text(marked ? "A unique marked filling could not be verified. The hole may have several solutions, contain an island or exceed the search limits."
+                                    : "Unresolved. The hole contains an island or exceeds the search limits.")
                             .foregroundStyle(Color.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 HStack {
@@ -111,11 +116,11 @@ struct HolePane: View {
                 c.saveGState()
                 c.setAlpha(0.52)
                 c.beginTransparencyLayer(auxiliaryInfo: nil)
-                TileArt.draw(tiles, in: c, scale: scale, marks: true, bars: false, style: style)
+                TileArt.draw(tiles, in: c, scale: scale, marks: true, bars: studio.family.hasA1Markings, style: style)
                 c.endTransparencyLayer()
                 c.restoreGState()
                 if case .filled(let fill) = answer {
-                    TileArt.draw(fill, in: c, scale: scale, marks: true, bars: false, style: style)
+                    TileArt.draw(fill, in: c, scale: scale, marks: true, bars: studio.family.hasA1Markings, style: style)
                 }
                 c.setLineJoin(.round)
                 c.setStrokeColor(NSColor(srgbRed: 0, green: 0.36, blue: 0.31, alpha: 1).cgColor)

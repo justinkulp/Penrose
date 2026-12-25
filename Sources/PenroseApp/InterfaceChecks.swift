@@ -7,6 +7,10 @@ import PenroseCore
 // Exercise actual AppKit event handlers without posting global events or
 // requiring Accessibility or Screen Recording permissions.
 @MainActor func checkInterface(_ studio: Studio) {
+    if CommandLine.arguments.contains("--stress") {
+        do { try FeatureStress.run() }
+        catch { fputs("Stress checks failed: \(error)\n", stderr); exit(1) }
+    }
     checkPreferences()
     checkLifetimeStatistics()
     checkExportPanel()
@@ -448,10 +452,42 @@ import PenroseCore
             }
             studio.set(\.refined, true)
             require(studio.tiles == sample, "Overlay changes preserve tiles")
+            if family == .socolar {
+                // A single outline admits two legal square motifs whose bars
+                // and edge arrows agree. Only the key at the free corner differs.
+                let square = Tile(.dodecSquare, at: Vertex(3, 4, 0, -2, order: 12), turn: 5)
+                let sides = Set(square.edges.map(\.reversed))
+                guard let edge = studio.patch.boundary.first(where: sides.contains) else {
+                    require(false, "Missing two-key Socolar attachment")
+                    return
+                }
+                studio.choose(.dodecSquare)
+                let p = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+                canvas.mouseMoved(with: event(.mouseMoved, p))
+                let choices = canvas.preview?.choices ?? []
+                let options = choices.filter { $0.matchingPose == square.matchingPose }
+                require(options.count == 2 && !AmmannGrid.sameMarkedTile(options[0], options[1]),
+                        "Strict offers both legal keys for the same Socolar square")
+                let visible = studio.document.marks
+                studio.set(\.marks, false)
+                studio.set(\.bars, false)
+                require(canvas.preview?.choices == choices, "Hidden keys and lines preserve the complete Strict menu")
+                for option in options {
+                    canvas.mouseMoved(with: event(.mouseMoved, p))
+                    for _ in choices where canvas.preview?.tile != option { key("\t", code: 48) }
+                    require(canvas.preview?.tile == option && !studio.hintIsError,
+                            "Tab selects the other legal vertex key")
+                    click(p)
+                    require(studio.tiles == sample + [option], "Place the selected motif without refitting")
+                    studio.undo()
+                }
+                studio.set(\.marks, visible)
+                studio.set(\.bars, true)
+            }
         }
         snapshot(family.rawValue)
         for example in Example.choices(family) {
-            let tiles = example.tiles(family)
+            let tiles = AmmannGrid.preservingFit(example.tiles(family))
             let valid = tiles.indices.allSatisfy {
                 var rest = tiles
                 let tile = rest.remove(at: $0)
@@ -497,22 +533,25 @@ import PenroseCore
             studio.preferences.resetControls()
             require(studio.preferences.leftKey == "R" && studio.preferences.rightKey == "⇧R" &&
                     studio.preferences.shortcut(for: .erase) == "E", "Key labels follow classic controls")
-            // A Socolar square can attach to a hexagon but not to another square.
+            // In Defect every free square turn remains available, even if
+            // the chosen arrows would conflict with the neighboring tile.
             let neighbor: Kind = family == .octagonal ? .octSquare : .hexagon
             for step in 0..<family.order {
                 let patch = Patch([Tile(neighbor, turn: step % quarter)])
                 let e = patch.boundary.first { $0.direction == step % quarter }!
                 let snap = Preview(point: (e.a.point + e.b.point) * 0.5, scale: 100, patch: patch,
-                                   kind: kind, turn: step, strict: true, dragging: false, free: false)
-                require(snap.tile?.turn == step && snap.tile?.matchingPose == patch.placements(
-                        on: e, kind: kind, strict: true).first, "Square snap preserves its decorated turn")
+                                   kind: kind, turn: step, strict: false, dragging: false, free: false)
+                let base = Tile(kind, at: e.b, turn: e.reversed.direction).matchingPose
+                let selected = Tile(kind, at: base.vertices[step / quarter], turn: step)
+                require(snap.choices.contains(selected), "Defect offers the chosen free square turn")
             }
 
             // Carry a noncanonical square from empty space to an occupied
             // patch. Verify the board layer during hover, lift and drop.
             studio.choose(kind)
+            studio.set(\.strict, false)
             let hub = Tile(neighbor)
-            let base = Patch([hub]).placements(on: hub.edges[0], kind: kind, strict: true)[0]
+            let base = Tile(kind, at: hub.edges[0].b, turn: hub.edges[0].reversed.direction).matchingPose
             let joined = Tile(kind, at: base.vertices[3], turn: base.turn + 3 * quarter)
             let loose = joined.translated(by: Vertex(3, 0, 0, 0, order: family.order))
             studio.edit([hub, loose], fit: true)
@@ -538,7 +577,6 @@ import PenroseCore
             let strip = (0..<(family == .octagonal ? 3 : 2)).map {
                 Tile(kind, at: Vertex($0, 0, 0, 0, order: family.order))
             }
-            studio.set(\.strict, false)
             studio.edit(Array(strip.dropLast()), fit: true)
             let last = strip.last!
             click(point(last))
@@ -689,9 +727,10 @@ import PenroseCore
             require(studio.document.kites == original.kites && studio.document.rhombs == original.rhombs &&
                     studio.family == family, "Undo restores both tabletops")
         }
+        try checkConversionWarnings(require)
         for (from, to) in [(Family.octagonal, Family.boyleC4), (.socolar, .boyleF4)] {
             studio.switchTo(from)
-            studio.edit(OtherTilings.example(from), fit: true)
+            studio.edit(AmmannGrid.preservingFit(OtherTilings.example(from)), fit: true)
             let original = studio.document
             if from == .socolar {
                 studio.operation = .convert
@@ -705,6 +744,8 @@ import PenroseCore
             require(studio.family == to && studio.document.redBars && studio.document.blueBars &&
                     studio.document.board(from) == original.tiles, "Keep source and show both patterns · " + to.title)
             let back = try PatchOperation.convert.result(forward)
+            let checked = try BoyleConversion.convert(forward)
+            require(back == checked.tiles, "Preview retains the checked inverse markings · " + from.title)
             studio.acceptTransform(back)
             require(studio.family == from && back.count == original.tiles.count, "Reverse · " + from.title)
             studio.undo()
@@ -745,6 +786,18 @@ import PenroseCore
     studio.placeForced(all: true)
     studio.placeForced(all: false)
     require(studio.tiles == conflict, "Conflicting suggestions cannot be auto-placed")
+    studio.undo()
+    let partialConflict = [Tile(.thick), Tile(.thick, turn: 8),
+                           Tile(.thick, at: Vertex(0,0,1,1), turn: 8),
+                           Tile(.thick, at: Vertex(0,0,-1,-1))]
+    studio.edit(partialConflict, fit: true)
+    let localEdge = partialConflict[0].edges[1]
+    require(studio.analysis?.canPlace == false && studio.inferredFits.count == 4 &&
+            studio.inferredFits[localEdge]?.kind == .thin,
+            "An unrelated blocked edge pauses the round without hiding the other line hints")
+    let localMid = canvas.viewPoint((localEdge.a.point + localEdge.b.point) * 0.5)
+    canvas.mouseMoved(with: event(.mouseMoved, localMid))
+    require(canvas.preview?.tile == studio.inferredFits[localEdge], "Preview the locally determined line fit")
     studio.undo()
     studio.statisticsVisible = false
     studio.showAnalysis(false)
@@ -815,6 +868,71 @@ import PenroseCore
         studio.showAnalysis(false)
         require(!studio.autoComplete && studio.conflictIndex == nil, "Closing forced moves resets automatic placement")
         studio.edit(star, fit: true)
+        for square in [Tile(.octSquare, at: Vertex(1, 1, -1, -1, order: 8)),
+                       Tile(.dodecSquare, at: Vertex(0, 0, -1, 0, order: 12), turn: 2)] {
+            let family = square.kind.family
+            studio.switchTo(family)
+            let sample = AmmannGrid.preservingFit(OtherTilings.example(family))
+            let original = sample.first { $0.matchingPose == square }!
+            let open = sample.filter { $0 != original }
+            let edge = original.edges[0].reversed
+            studio.edit(open, fit: true)
+            studio.choose(square.kind)
+            let target = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+            canvas.mouseMoved(with: event(.mouseMoved, target))
+            guard let picked = canvas.preview?.tile else {
+                require(false, "Strict brush must recover the deleted square without hints")
+                return
+            }
+            require(canvas.preview?.choices.count == 1 && AmmannGrid.sameMarkedTile(picked, original),
+                    "Strict filters differently marked copies of the same square · " + family.title)
+            key("\t", code: 48)
+            require(canvas.preview?.tile == picked && studio.tiles == open,
+                    "Tab keeps the only marked fit without placing it")
+            studio.set(\.strict, false)
+            guard let choices = canvas.preview?.choices, let i = choices.firstIndex(of: square) else {
+                require(false, "Defect must offer the mismatched free square")
+                return
+            }
+            canvas.cycle(i - (canvas.preview?.index ?? 0))
+            require(canvas.preview?.tile == square && studio.hintIsError,
+                    "Defect warns about different markings on the same footprint")
+            click(target)
+            require(studio.tiles == open + [square], "Defect places the exact free motif")
+            studio.undo()
+            studio.set(\.strict, true)
+            studio.showAnalysis(true)
+            let deadline = Date().addingTimeInterval(5)
+            while studio.analysis == nil && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard let exact = studio.inferredFits[edge] else {
+                require(false, "Expected one marked fit at the deleted square")
+                return
+            }
+            // Showing the analysis bar can change the fitted viewport.
+            let resolvedTarget = canvas.viewPoint((edge.a.point + edge.b.point) * 0.5)
+            canvas.mouseMoved(with: event(.mouseMoved, resolvedTarget))
+            require(canvas.preview?.tile == exact && AmmannGrid.sameMarkedTile(original, exact),
+                    "The forced edge previews the original complete markings · " + family.title)
+            key("\t", code: 48)
+            require(canvas.preview?.choices == [exact] && canvas.preview?.tile == exact && studio.tiles == open,
+                    "Opening forced moves does not expose illegal Strict choices")
+            click(resolvedTarget)
+            require(studio.tiles == open + [exact], "Click preserves exactly the marked preview")
+            studio.undo()
+            studio.edit(Array(open.dropLast()))
+            studio.autoComplete = true
+            studio.place([open.last!])
+            waitForMoves()
+            require(Array(studio.tiles.prefix(open.count)) == open && studio.tiles.contains(exact) &&
+                    studio.analysis?.moves.isEmpty == true && (try? OtherTilings.inflate(studio.tiles)) != nil,
+                    "Auto Complete restores the square, preserves placed tiles and leaves an inflatable result")
+            studio.undo()
+            require(studio.tiles == Array(open.dropLast()), "Undo the marked cascade and initiating placement")
+            studio.showAnalysis(false)
+        }
+        studio.switchTo(.rhombs)
     }
     do {
         func awaitExterior() {
@@ -1308,6 +1426,7 @@ import PenroseCore
     invalid.rhombs = [Tile(.thin), Tile(.thin)]
     let accepted = try? Workspace.read(JSONEncoder().encode(invalid))
     require(accepted == nil, "Refuse overlapping file")
+    checkPrecisionWarning(require)
     checkInflation(studio, snapshot: { snapshot($0, sheet: $1) }, require: require)
     checkSelectionTool(studio, canvas, click: click, key: key, event: event,
                        snapshot: { snapshot($0) }, require: require)
@@ -1336,5 +1455,147 @@ import PenroseCore
     studio.preferences.resetControls()
     print("All tabletop checks passed.")
     exit(0)
+}
+
+// Keep this model separate from the visible check window. No alert should
+// steal focus from the user or require an interactive response during tests.
+@MainActor private func checkPrecisionWarning(_ require: (Bool, String) -> Void) {
+    let studio = Studio(restore: false)
+    studio.switchTo(.kites)
+    let seed = Tile(.dart), far = Tile(.kite, at: Vertex(1 << 28, 0, 1 << 27, -9))
+    studio.edit([seed])
+    studio.showAnalysis(true, extrapolating: .all)
+    studio.autoComplete = true
+    studio.place([far])
+    let limit = Date().addingTimeInterval(5)
+    while studio.isAutoCompleting && Date() < limit {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    require(studio.showPrecisionWarning && studio.analysis?.precisionWarning?.isEmpty == false &&
+            studio.inferredFits.isEmpty && studio.analysis?.canPlace == false,
+            "Explain numerical uncertainty and withhold the automatic round")
+    studio.showPrecisionWarning = false
+    studio.placeForced(all: true)
+    studio.continueCompletion()
+    studio.showAnalysis(true, extrapolating: .all)
+    require(studio.tiles == [seed, far] && !studio.showPrecisionWarning,
+            "No forced additions or repeated popup while uncertainty persists")
+    studio.showAnalysis(true)
+    require(studio.analysis?.precisionWarning == nil && studio.analysis?.canPlace == true,
+            "Local-only checks remain available")
+    studio.showAnalysis(true, extrapolating: .all)
+    require(studio.showPrecisionWarning, "Re-enabling line checks explains the pause")
+    studio.undo()
+    require(studio.tiles == [seed] && !studio.showPrecisionWarning &&
+            studio.analysis?.precisionWarning == nil, "Undo clears outdated precision warnings")
+    studio.showAnalysis(false)
+}
+
+// Exercise the real warning and commit path with deterministic button responses.
+@MainActor private func checkConversionWarnings(_ require: (Bool, String) -> Void) throws {
+    let studio = Studio(restore: false)
+    studio.switchTo(.boyleC4)
+    studio.showPatterns(red: true, blue: false)
+    studio.switchTo(.octagonal)
+    let previous = studio.document
+    let wheel = (0..<8).map { Tile(.octRhomb, turn: $0) }
+    studio.edit(wheel)
+    studio.set(\.bars, false)
+    let original = studio.document
+    let request = TransformSheet.Request(studio: studio, steps: 1)
+    func current() -> Bool { TransformSheet.Request(studio: studio, steps: 1) == request }
+    let output = try PatchOperation.convert.preview(wheel, strict: request.strict)
+    guard let warning = output.warning, !warning.isEmpty else {
+        require(false, "Incompatible markings need confirmation even with lines hidden")
+        return
+    }
+    let canceled = output.apply(to: studio, red: false, blue: false, isCurrent: current) { alert in
+        require(alert.informativeText.contains(warning) && alert.buttons.map(\.title) == ["Cancel", "Use Anyway"]
+                && alert.buttons.first?.keyEquivalent == "\r", "Explain the risk and default to Cancel")
+        return .alertFirstButtonReturn
+    }
+    require(!canceled && studio.document == original && current(), "Cancel leaves both boards untouched")
+    let modeChanged = output.apply(to: studio, red: true, blue: true, isCurrent: current) { _ in
+        studio.set(\.strict, false)
+        return .alertSecondButtonReturn
+    }
+    require(!modeChanged && studio.tiles == wheel && !studio.document.strict, "Mode changes invalidate a pending conversion")
+    studio.set(\.strict, true)
+    let edited = output.apply(to: studio, red: true, blue: true, isCurrent: current) { _ in
+        studio.undo()
+        return .alertSecondButtonReturn
+    }
+    require(!edited && studio.document == previous && studio.canRedo,
+            "Cancellation adds no undo step and an edit invalidates the warning")
+    studio.redo()
+    let refreshed = TransformSheet.Request(studio: studio, steps: 1)
+    let reviewed = try PatchOperation.convert.preview(studio.tiles, strict: refreshed.strict)
+    let accepted = reviewed.apply(to: studio, red: false, blue: true, isCurrent: {
+        TransformSheet.Request(studio: studio, steps: 1) == refreshed
+    }) { _ in .alertSecondButtonReturn }
+    let destination = studio.document
+    require(accepted && destination.tiles == reviewed.tiles && destination.board(.octagonal) == wheel
+            && !destination.redBars && destination.blueBars, "Use Anyway commits only the reviewed tiles and layers")
+    studio.undo()
+    require(studio.document == original, "Undo restores the source and previous destination")
+    studio.redo()
+    require(studio.document == destination, "Redo restores the approved conversion")
+    studio.undo()
+
+    studio.edit(AmmannGrid.preservingFit(wheel))
+    let verified = try PatchOperation.convert.preview(studio.tiles, strict: true)
+    let applied = verified.apply(to: studio, red: true, blue: true, isCurrent: { true }) { _ in
+        require(false, "A verified conversion must not open an alert")
+        return .alertFirstButtonReturn
+    }
+    require(applied && studio.tiles == verified.tiles, "Matching markings convert without a warning")
+
+    let whole = try PatchOperation.convert.result([Tile(.thick)])
+    let extra = Tile(.kite, at: Vertex(7, 0, 0, 0))
+    let complete = try PatchOperation.convert.preview(whole, strict: true)
+    let partial = try PatchOperation.convert.preview(whole + [extra], strict: true)
+    require(complete.warning == nil && partial.warning != nil && partial.tiles == complete.tiles,
+            "Warn when unpaired boundary kites disappear on the return trip")
+
+    // Each marked hole gives exactly the same target as the filled patch.
+    // All four surrounding faces are legal, including their vertex contacts.
+    let a = Vertex(1, 0, 1, 0), b = Vertex(2, 0, 1, -1)
+    let c = Vertex(1, 0, 1, -1), d = Vertex(1, 0, 0, -1)
+    let holes: [(PatchOperation, [Tile], Tile)] = [
+        (.convert, [Tile(.thick, at: a, turn: 8), Tile(.thick, turn: 9),
+                    Tile(.thick, turn: 1), Tile(.thick, at: a, turn: 2)],
+         Tile(.thin, at: a, turn: 4)),
+        (.convert, [Tile(.dart, at: a, turn: 8), Tile(.kite, at: b, turn: 2),
+                    Tile(.dart, at: d), Tile(.kite, at: b, turn: 6)],
+         Tile(.kite, at: b, turn: 4)),
+        (.scaled, [Tile(.kite, at: b, turn: 4), Tile(.kite, at: b, turn: 2),
+                   Tile(.kite, at: c, turn: 3), Tile(.dart, at: a)],
+         Tile(.dart, at: a, turn: 8))
+    ]
+    for (operation, ring, missing) in holes {
+        let name = "\(operation) across a missing \(missing.kind)"
+        let open = try operation.preview(ring, strict: true)
+        let closed = try operation.preview(ring + [missing], strict: true)
+        require(Patch(ring).check(missing) == .legal && HoleSolver.holes(in: ring).count == 1 &&
+                HoleSolver.holes(in: open.tiles).isEmpty && Set(open.tiles) == Set(closed.tiles), name)
+        require(open.warning?.contains("hole") == true && closed.warning == nil, "Confirm " + name)
+        let reversed = try operation.preview(ring.reversed(), strict: false)
+        require(reversed.warning == open.warning && Set(reversed.tiles) == Set(open.tiles),
+                "Order and Defect mode preserve the warning for " + name)
+        studio.switchTo(missing.kind.family)
+        studio.edit(ring)
+        let start = studio.document
+        let used = open.apply(to: studio, red: true, blue: true, isCurrent: { true }) { alert in
+            require(alert.buttons.first?.keyEquivalent == "\r", "Cancel is the default for " + name)
+            return .alertFirstButtonReturn
+        }
+        require(!used && studio.document == start, "Cancel leaves both boards intact for " + name)
+    }
+
+    let outer = try PatchOperation.convert.preview([Tile(.thick), Tile(.thick, turn: 2)], strict: true)
+    let lone = try PatchOperation.convert.preview([Tile(.dart)], strict: true)
+    require(outer.warning == nil && outer.note?.contains("one thin rhomb") == true &&
+            lone.warning == nil && lone.note?.contains("2 kites") == true,
+            "Describe ordinary outer rim completions without a confirmation alert")
 }
 #endif

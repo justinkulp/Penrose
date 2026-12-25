@@ -336,9 +336,10 @@ struct CanvasHost: NSViewRepresentable {
                 status("Click a tile to remove it")
                 return
             }
-            // At tiny scales the three-point hit radius can span many tiles.
-            let edges = scale < 3 ? table.boundary : local.boundary
-            if let hit, !edges.contains(where: { $0.distance(to: p) * scale < 3 }) {
+            // Keep an interior grab target even on a zoomed-out dart. The
+            // three-point edge band is capped in units of the parent edge.
+            let edgeBand = min(3 / scale, 0.03)
+            if let hit, !local.boundary.contains(where: { $0.distance(to: p) < edgeBand }) {
                 hoverIndex = hit
                 let group = studio.selectedIndices.count > 1 && studio.selectedIndices.contains(hit)
                 status(group ? "Drag to move group  ·  ⌘X to cut  ·  ⌘C to copy" : "Drag to move  ·  Shift-click to select more  ·  ⌘C to copy")
@@ -419,7 +420,9 @@ struct CanvasHost: NSViewRepresentable {
             let tip = studio.needsTip(.cycle) ? "  ·  " + cycleKeys + " to switch" : ""
             if moving == nil, studio.document.strict, let edge = proposal.edge,
                let suggested = studio.inferredFits[edge] {
-                if suggested == tile {
+                if studio.family.hasA1Markings {
+                    status(tile.poseTitle + "  ·  Only marked fit")
+                } else if suggested == tile {
                     status(tile.poseTitle + "  ·  Forced by Ammann lines" + tip)
                 } else {
                     status("Fits locally but breaks an extended line  ·  Click to place anyway", error: true)
@@ -534,9 +537,12 @@ struct CanvasHost: NSViewRepresentable {
         panning = space || studio.tool == .pan
         if !panning {
             lifted = hoverIndex
-            if event.modifierFlags.contains(.shift), studio.tool == .place, !isPasting {
+            if toggleSelection, studio.tool == .place, !isPasting {
                 lifted = index(at: world(p))
                 preview = nil
+                // An empty Shift-click has no selection target. Dragging or
+                // releasing Shift before mouse-up must never place a tile.
+                if lifted == nil { press = nil; status() }
             }
         }
     }
@@ -969,10 +975,17 @@ struct CanvasHost: NSViewRepresentable {
     // Name the fits right at the cursor. The pill slides to the other side
     // of the edge when necessary to keep the preview visible.
     private func choiceLabel(_ tile: Tile, in proposal: Preview) -> String {
-        let repeated = proposal.choices.contains {
-            $0.kind == tile.kind && $0.mirrored == tile.mirrored && $0.turn != tile.turn
+        if studio.family.hasA1Markings, let edge = proposal.edge, studio.inferredFits[edge] == tile {
+            return tile.poseTitle + " ✓"
         }
-        return tile.poseTitle + (repeated ? " \(tile.turn * studio.family.degrees)°" : "")
+        let sameFace = proposal.choices.filter { $0.kind == tile.kind && $0.mirrored == tile.mirrored }
+        guard sameFace.count > 1 else { return tile.poseTitle }
+        let pose = tile.poseTitle + " \(tile.turn * studio.family.degrees)°"
+        let sameTurn = sameFace.filter { $0.turn == tile.turn }
+        if sameTurn.count > 1, let i = sameTurn.firstIndex(of: tile) {
+            return pose + " · \(i + 1)"
+        }
+        return pose
     }
 
     private func choiceLabels(_ proposal: Preview) -> [String] {
@@ -1273,7 +1286,7 @@ struct CanvasHost: NSViewRepresentable {
                 c.restoreGState()
             }
             for edge in analysis.forcedEdges {
-                badge(edge, false, byLine: studio.inferredFits[edge] != nil)
+                badge(edge, false, byLine: !studio.family.hasA1Markings && studio.inferredFits[edge] != nil)
             }
             analysis.blockedEdges.forEach { badge($0, true) }
         }

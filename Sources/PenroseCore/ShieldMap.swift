@@ -139,13 +139,25 @@ enum ShieldMap {
         base(v) + e(k+2) - e(k+3)
     }
 
+    /// Inverse coordinates used by both the face map and its marking checks.
+    static func triangleCenter(_ tile: Tile) -> Vertex {
+        center(tile.origin, tile.turn + 7)
+    }
+
+    static func parentFace(_ tile: Tile) -> Tile {
+        let square = tile.kind == .f4Square
+        return Tile(square ? .dodecSquare : .hexagon,
+                    at: center(tile.origin, tile.turn - 1),
+                    turn: tile.turn + (square ? 1 : 0))
+    }
+
     private static func socolar(_ tiles: [Tile]) throws -> ([Tile], String?) {
         var vertices = Set<Vertex>(), sides = Set<Edge>(), faces = [Tile]()
         var pairs = [Edge](), incomplete = 0
         for tile in tiles {
             switch tile.kind {
             case .f4TriangleA, .f4TriangleB:
-                vertices.insert(center(tile.origin, tile.turn+7))
+                vertices.insert(triangleCenter(tile))
                 let corners = tile.parentVertices
                 for i in 0..<3 {
                     let edge = Edge(a: corners[i], b: corners[(i+1)%3], tag: 0,
@@ -155,10 +167,7 @@ enum ShieldMap {
                 }
             case .f4Square, .f4Hexagon:
                 // First S vertex lies across the first side of the parent.
-                let square = tile.kind == .f4Square
-                faces.append(Tile(square ? .dodecSquare : .hexagon,
-                                  at: center(tile.origin, tile.turn-1),
-                                  turn: tile.turn + (square ? 1 : 0)))
+                faces.append(parentFace(tile))
             default: break
             }
         }

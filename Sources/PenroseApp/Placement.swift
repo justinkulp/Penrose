@@ -126,14 +126,24 @@ final class PreviewFitCache {
 /// complete list for this edge so that Tab never commits a speculative move.
 struct Preview {
     let edge: Edge?
-    let choices: [Tile]
+    private(set) var choices: [Tile]
     var index: Int = 0
     var tile: Tile? { choices.isEmpty ? nil : choices[index] }
 
     init(point p: CGPoint, scale: CGFloat, patch: Patch, kind: Kind, turn: Int, mirrored: Bool = false,
          strict: Bool, dragging: Bool, free: Bool, fitCache: PreviewFitCache? = nil, lifted: Tile? = nil) {
-        var floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
-        if let lifted { floating = floating.carryingMarkings(of: lifted) }
+        let floating: Tile
+        if let lifted {
+            // As with a group drag, quantize only the displacement. A tile
+            // brought back to the grab point keeps its exact lattice origin.
+            var held = turn == lifted.turn ? lifted : lifted.spun(turn - lifted.turn)
+            if held.mirrored != mirrored {
+                held = Tile(kind, at: held.origin, turn: held.turn, mirrored: mirrored).carryingMarkings(of: held)
+            }
+            floating = held.translated(by: .near(p - held.center, order: kind.family.order))
+        } else {
+            floating = Tile.floating(kind, turn: turn, mirrored: mirrored, center: p)
+        }
         let magnet = min(0.26, max(0.11, 17 / scale))
         if !free {
             let nearby = patch.boundary.compactMap { edge -> (Edge, CGFloat)? in
@@ -153,19 +163,9 @@ struct Preview {
                         return floating.translated(by: e.b - side.a)
                     }
                 }
-                let fits = kinds.flatMap { candidate in
+                return kinds.flatMap { candidate in
                     fitCache?.placements(on: e, kind: candidate, strict: strict, in: patch)
                         ?? patch.placements(on: e, kind: candidate, strict: strict)
-                }
-                guard kind.family == .socolar || kind.family == .octagonal else { return fits }
-                // Star checks count footprints. Tab also offers every decorated
-                // starting corner of each fit, without changing any neighbor.
-                return fits.flatMap { tile -> [Tile] in
-                    let period = tile.kind.matchingOrientationCount
-                    return tile.edges.compactMap { side in
-                        guard side.direction % period == tile.turn else { return nil }
-                        return Tile(tile.kind, at: side.a, turn: side.direction)
-                    }
                 }
             }
             func preferred(_ options: [Tile]) -> Int {

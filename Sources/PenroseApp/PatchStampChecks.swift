@@ -42,6 +42,77 @@ import PenroseCore
         }
     }
 
+    // The free square and the sample square occupy exactly the same
+    // polygon. Only the registered one agrees with all four neighbors.
+    for wrong in [Tile(.octSquare, at: Vertex(1, 1, -1, -1, order: 8)),
+                  Tile(.dodecSquare, at: Vertex(0, 0, -1, 0, order: 12), turn: 2)] {
+        let family = wrong.kind.family
+        studio.switchTo(family)
+        studio.use(.place)
+        let marks = studio.document.marks, bars = studio.document.bars
+        studio.set(\.marks, false)
+        studio.set(\.bars, false)
+        let sample = AmmannGrid.preservingFit(OtherTilings.example(family))
+        let correct = sample.first { $0.matchingPose == wrong }!
+        let sides = Set(wrong.edges.map(\.reversed))
+        let collar = sample.filter { !sides.isDisjoint(with: $0.edges) }
+        let patch = Patch(collar)
+        require(patch.check(correct) == .legal && patch.check(wrong) == .mismatch,
+                "Only the marked square agrees with the rim · " + family.title)
+        let shift = Vertex(4, 0, 0, 0, order: family.order)
+        let partner = correct.translated(by: shift)
+        for held in [[correct], [wrong], [wrong, partner]] {
+            let valid = held[0] == correct
+            let label = "\(family.title), \(held.count) tile(s), \(valid ? "matching" : "mismatched")"
+            let loose = held.map { $0.translated(by: shift) }
+            let before = collar + loose
+            studio.set(\.strict, true)
+            studio.edit(before, fit: true)
+            studio.selectedIndices = IndexSet(integersIn: collar.count..<before.count)
+            let revision = studio.boardRevision
+            func move() {
+                drag(loose[0].center, to: wrong.center) {
+                    let preview = held.count == 1 ? canvas.preview?.tile.map { [$0] } : canvas.stampPreview?.tiles
+                    require(preview == held && studio.tiles == before, "Exact rigid drag preview · " + label)
+                }
+            }
+            move()
+            if !valid {
+                require(studio.boardRevision == revision && studio.tiles == before,
+                        "Strict rejects the entire drag with hidden conflicting marks · " + label)
+                studio.set(\.strict, false)
+                move()
+            }
+            require(studio.tiles == collar + held, "Drag commits the held poses · " + label)
+            studio.selectedIndices = IndexSet(integersIn: collar.count..<before.count)
+            canvas.copy(nil)
+            studio.undo()
+            require(studio.tiles == before, "Undo the accepted drag once · " + label)
+
+            studio.edit(collar, fit: true)
+            canvas.zoom(by: 0.5)
+            studio.set(\.strict, true)
+            canvas.paste(nil)
+            let center = held.reduce(CGPoint.zero) { $0 + $1.center } * (1 / CGFloat(held.count))
+            let point = canvas.viewPoint(center)
+            canvas.mouseMoved(with: event(.mouseMoved, point, []))
+            require(canvas.stampPreview?.tiles == held && canvas.stampPreview?.verdict == (valid ? .legal : .mismatch),
+                    "Rigid paste checks hidden markings without refitting · " + label)
+            click(point, [])
+            if !valid {
+                require(studio.tiles == collar && canvas.stampPreview?.tiles == held,
+                        "Strict leaves the rejected paste intact · " + label)
+                studio.set(\.strict, false)
+                click(point, [])
+            }
+            require(studio.tiles == collar + held, "Paste commits exactly the preview · " + label)
+            studio.undo()
+            require(studio.tiles == collar, "Undo the accepted paste once · " + label)
+        }
+        studio.set(\.marks, marks)
+        studio.set(\.bars, bars)
+    }
+
     // A disconnected pair fixes the relative displacement independently of
     // snapping. A 30° turn carries the vector (2,0) to exactly 2ζ.
     studio.switchTo(.boyleF4)

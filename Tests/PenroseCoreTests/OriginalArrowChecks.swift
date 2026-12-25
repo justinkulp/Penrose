@@ -5,8 +5,9 @@ extension GeometryTests {
     func originalArrowChecks() throws {
         for family in [Family.octagonal, .socolar] {
             let sample = OtherTilings.example(family)
-            try checkConvertedArrows(sample, AmmannGrid(sample))
-            for tiles in [sample, try OtherTilings.inflate(sample)] {
+            let registered = AmmannGrid.preservingFit(sample)
+            try checkConvertedArrows(registered, AmmannGrid(placed: registered))
+            for tiles in [sample, try OtherTilings.inflate(registered)] {
                 let grid = AmmannGrid(tiles)
                 expect(grid.unresolvedCount == 0)
                 var atVertex = [Vertex: Int]()

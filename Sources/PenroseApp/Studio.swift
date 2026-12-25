@@ -209,6 +209,11 @@ struct Workspace: Codable, Equatable {
         canvas?.reveal(sites[index], position: index + 1, total: sites.count)
     }
 
+    // Show each precision issue once while it persists. Keep the explanation
+    // accessible in the bar after dismissal, including during Auto Complete.
+    @Published var showPrecisionWarning = false
+    private var lastPrecisionWarning: String?
+
     @Published private(set) var analysis: BoundaryAnalysis? {
         didSet {
             if conflictIndex != nil && hint.hasPrefix("Conflict ") {
@@ -217,9 +222,15 @@ struct Workspace: Codable, Equatable {
             }
             conflictIndex = nil
             inferredFits.removeAll()
-            guard let analysis, analysis.canPlace,
-                  !analysis.lineForcedEdges.isEmpty else { return }
-            let decided = Set(analysis.lineForcedEdges)
+            if let analysis, analysis.precisionWarning != lastPrecisionWarning {
+                lastPrecisionWarning = analysis.precisionWarning
+                showPrecisionWarning = lastPrecisionWarning != nil
+            }
+            // An unrelated blocked edge pauses the batch, but the individual
+            // suggestions are still relevant when examining other edges.
+            guard let analysis, !analysis.moves.isEmpty else { return }
+            let decided = Set(family.hasA1Markings ? analysis.forcedEdges : analysis.lineForcedEdges)
+            guard !decided.isEmpty else { return }
             for tile in analysis.moves {
                 for side in tile.edges where decided.contains(side.reversed) {
                     inferredFits[side.reversed] = tile
@@ -253,6 +264,10 @@ struct Workspace: Codable, Equatable {
         isAutoCompleting = enabled && completing && autoComplete
         completionPaused = false
         let method = enabled && mode.supports(family) ? mode : .off
+        if !enabled || method != inference {
+            lastPrecisionWarning = nil
+            showPrecisionWarning = false
+        }
         inference = method
         analysis = nil
         guard enabled else { return }

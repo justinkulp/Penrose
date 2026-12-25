@@ -11,7 +11,7 @@ extension GeometryTests {
             let n = family.order
             let zero = Vertex.zero(order: n)
             let kinds = Kind.allCases.filter { $0.family == family }
-            let sample = OtherTilings.example(family)
+            let sample = AmmannGrid.preservingFit(OtherTilings.example(family))
             expect(Set(sample.map(\.kind)) == Set(kinds), test: "Representative patch \(family)")
             expect(Patch(sample).mismatchedVertices.isEmpty, test: "Sample stars \(family)")
             let expanded = try TilingTransform.inflate.apply(to: sample)
@@ -23,7 +23,23 @@ extension GeometryTests {
                        test: "Scaled vertex \(family)")
             }
             expect(Patch(expanded).mismatchedVertices.isEmpty)
-            expect(HoleSolver.holes(in: expanded).isEmpty, test: "Continuous inflation \(family)")
+            let gaps = HoleSolver.holes(in: expanded)
+            if family == .socolar {
+                // Six exterior one-rhomb notches enclosed by Fig. 1(c).
+                // Every center lies outside the scaled parent polygons.
+                expect(gaps.count == 6)
+                for gap in gaps {
+                    expect(gap.edges.count == 4)
+                    expect(sample.allSatisfy { parent in
+                        parent.edges.contains { e in
+                            let a = e.a.point, b = e.b.point, c = gap.center
+                            return (b.x-a.x)*(c.y-lambda*a.y) < (b.y-a.y)*(c.x-lambda*a.x)
+                        }
+                    })
+                }
+            } else {
+                expect(gaps.isEmpty, test: "Continuous inflation \(family)")
+            }
             for k in -n...n {
                 let e = Vertex.unit(k, order: n)
                 let angle = Double(k) * 2 * .pi / Double(n)
@@ -47,7 +63,16 @@ extension GeometryTests {
                         let strict = kinds.flatMap { patch.placements(on: side, kind: $0, strict: true) }
                         expect(!strict.isEmpty)
                         expect(Set(loose).count == loose.count)
-                        expect(Set(strict) == Set(loose.filter { patch.check($0) == .legal }))
+                        let legal = loose.filter { patch.check($0) == .legal }
+                        if family.hasA1Markings {
+                            expect(legal.count == strict.count)
+                            for tile in strict {
+                                expect(patch.check(tile) == .legal)
+                                expect(legal.filter { AmmannGrid.sameMarkedTile($0, tile) }.count == 1)
+                            }
+                        } else {
+                            expect(Set(strict) == Set(legal))
+                        }
                         for fit in loose {
                             expect(fit.edges.contains(side.reversed))
                             expect(Patch([fit]).check(shape) == patch.check(fit))

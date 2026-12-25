@@ -1,7 +1,7 @@
 import Foundation
 
-/// Optional extra constraints for boundary hints. The fitted overlays on
-/// undecorated tilings are not marks intrinsic to individual tiles.
+/// Optional extrapolation across gaps. Ammann–Beenker and Socolar
+/// use only local, fixed markings for forced moves.
 public enum AmmannInference: String, CaseIterable, Sendable {
     case off, all, red, blue, exterior
 
@@ -12,6 +12,30 @@ public enum AmmannInference: String, CaseIterable, Sendable {
         case .all: return family.isPenrose || family.isBoyle
         case .red, .blue: return family.isBoyle
         }
+    }
+
+    func precisionWarning(for tiles: [Tile]) -> String? {
+        guard let family = tiles.first?.kind.family, supports(family) else { return nil }
+        // Use a fixed reference even if the board is reordered. Differences
+        // in the lattice followed by the compensated embedding below preserve
+        // common translations and nearly cancelling free-drop coefficients.
+        let anchor = tiles.lazy.map(\.origin).min {
+            $0.coefficients.lexicographicallyPrecedes($1.coefficients)
+        }!
+        for tile in tiles {
+            if Task.isCancelled || tile.kind.family != family { return nil }
+            let p = (tile.origin - anchor).gridPoint
+            // Twice the largest L1 radius bounds every projected separation,
+            // including along a tangent. Allow for adjacent candidates and
+            // core corners, then reserve 64 ulps for projection, cutting
+            // and comparison. Never widen the marking tolerance.
+            let span = 2 * (abs(p.x) + abs(p.y)) + 16
+            if 64 * span.ulp >= Projection.tolerance(for: family) {
+                return "The tiles are too far apart to compare Ammann lines reliably. "
+                    + "Forced moves have been withheld. Choose Local only to use matching rules without extending lines."
+            }
+        }
+        return nil
     }
 }
 
@@ -236,6 +260,13 @@ private struct Projection {
         return true
     }
 
+    // The C4 cut radius approximates (√2−1)/2 to about 3×10⁻⁵.
+    // Leave room at both ends for this and for grazing contacts.
+    // This tolerance is for markings only, never lattice incidence.
+    static func tolerance(for family: Family) -> CGFloat {
+        family == .boyleC4 ? 1e-4 : 1e-7
+    }
+
     static func pose(_ tile: Tile) -> [Projection] {
         let family = tile.kind.family
         let n = family.isPenrose ? 5 : family.order
@@ -256,10 +287,7 @@ private struct Projection {
                 projections[i].marks.append(x)
             }
         }
-        // The C4 cut radius approximates (√2−1)/2 to about 3×10⁻⁵.
-        // Leave room at both ends for this and for grazing contacts.
-        // This tolerance is for markings only, never lattice incidence.
-        let tolerance: CGFloat = family == .boyleC4 ? 1e-4 : 1e-7
+        let tolerance = Self.tolerance(for: family)
         let vertices = tile.vertices.map(\.point)
         for i in 0..<n {
             let extent = vertices.map(projections[i].offset)

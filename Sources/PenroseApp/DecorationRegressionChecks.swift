@@ -53,6 +53,36 @@ import PenroseCore
         precondition(markings([anchor, held]) == separate, "Joining changed the markings on \(anchor) or \(held)")
     }
 
+    // Read the two painted sides independently of the placement catalog.
+    // The two CCW edge arrows should oppose one another, and the keys
+    // should agree at both ends, including the hidden Socolar sectors.
+    func seamMatches(_ anchor: Tile, _ other: Tile, edge: Edge) -> Bool {
+        let marks = AmmannGrid(placed: [anchor, other]).decorations
+        func keys(_ tile: Tile, _ piece: AmmannGrid.Decoration) -> [Vertex: OriginalArrow] {
+            Dictionary(uniqueKeysWithValues: zip(tile.vertices, piece.arrows))
+        }
+        let a = keys(anchor, marks[0]), b = keys(other, marks[1])
+        guard a[edge.a]!.edgeSign == -b[edge.b]!.edgeSign else { return false }
+        for v in [edge.a, edge.b] {
+            guard a[v]!.vertexDirection == b[v]!.vertexDirection, a[v]!.socolarKey == b[v]!.socolarKey else {
+                return false
+            }
+        }
+        func crossings(_ piece: AmmannGrid.Decoration) -> [[Int]] {
+            var hits = [[Int]]()
+            for bar in piece.segments {
+                for end in [bar.a, bar.b] where edge.distance(to: end) < 1e-9 {
+                    let distance = length(end - edge.a.point)
+                    if distance > 1e-9 && distance < 1 - 1e-9 {
+                        hits.append([bar.normal, Int((distance * 1e8).rounded())])
+                    }
+                }
+            }
+            return hits.sorted { $0.lexicographicallyPrecedes($1) }
+        }
+        return crossings(marks[0]) == crossings(marks[1])
+    }
+
     func check(_ anchor: Tile, edge index: Int, legal: Tile, defect: Tile) {
         let board = Patch([anchor]), edge = anchor.edges[index]
         let cache = PreviewFitCache()
@@ -128,11 +158,14 @@ import PenroseCore
                 if let expected {
                     // Socolar forbids consecutive squares. Parallel A–B
                     // rhombs make forbidden adjacent 45° and 135° sectors.
+                    let marked = kind.family.hasA1Markings
                     let broken = (kind == .dodecSquare && neighbor == .dodecSquare) ||
-                                 (kind == .octRhomb && turn % kind.matchingOrientationCount == direction)
+                                 (kind == .octRhomb && turn % kind.matchingOrientationCount == direction) ||
+                                 (marked && !seamMatches(anchor, expected, edge: edge))
                     precondition(board.check(expected) == (broken ? .mismatch : .legal), label)
                     let strict = board.placements(on: edge, kind: kind, strict: true)
-                    precondition(strict.contains(expected.matchingPose) == !broken, label)
+                    let offered = strict.contains { marked ? AmmannGrid.sameMarkedTile($0, expected) : $0 == expected }
+                    precondition(offered == !broken, label)
                     checkArtwork(anchor, expected)
                 }
 

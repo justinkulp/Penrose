@@ -274,8 +274,14 @@ enum TileArt {
                         let end = edges[i == 0 ? edges.count - 1 : i - 1].reversed.direction
                         if fit.indices.contains(index), fit[index].arrows.indices.contains(i) {
                             let symbol = fit[index].arrows[i]
-                            addArrow(edge, to: arrows, size: radius, bars: bars && useA1, tag: symbol.edgeSign)
-                            addKey(symbol, at: edge, end: end, to: keys, size: min(10 / scale, 0.12))
+                            // Socolar's printed arrows point inward in internal space.
+                            let sign = family == .socolar ? -symbol.edgeSign : symbol.edgeSign
+                            addArrow(edge, to: arrows, size: radius, bars: bars && useA1, tag: sign)
+                            if let rotation = symbol.socolarKey {
+                                addSocolarKey(rotation, at: edge, end: end, to: keys, size: min(15 / scale, 0.15))
+                            } else {
+                                addKey(symbol, at: edge, end: end, to: keys, size: min(10 / scale, 0.12))
+                            }
                         } else {
                             // Keep star indicators for Stampfli and unresolved components.
                             coverage[edge.a, default: 0] += (end - edge.direction + edge.directionOrder) % edge.directionOrder
@@ -471,16 +477,40 @@ enum TileArt {
         path.closeSubpath()
     }
 
+    // Steurer & Deloudi, Fig. 1.20. Each 30° sector has two short radii
+    // (0), or a long radius at the start (−1) or end (+1) of its CCW arc.
+    // Draw only this tile's sectors, including the radial steps between them.
+    private static let socolarSectors = [0,-1,0,1,0,1,0,1,0,-1,0,-1]
+
+    private static func addSocolarKey(_ rotation: Int, at edge: Edge, end: Int,
+                                      to path: CGMutablePath, size: CGFloat) {
+        let center = edge.a.point, long = size * (1 + sqrt(CGFloat(3))) / 2
+        let start = edge.direction, span = (end - start + 12) % 12
+        path.move(to: center)
+        var previous: CGFloat = 0
+        for k in start..<(start + span) {
+            let sector = socolarSectors[(k - rotation + 12) % 12]
+            let a = sector < 0 ? long : size
+            let b = sector > 0 ? long : size
+            if a != previous { path.addLine(to: center + Vertex.unit(k, order: 12).point * a) }
+            path.addLine(to: center + Vertex.unit(k+1, order: 12).point * b)
+            previous = b
+        }
+        path.closeSubpath()
+    }
+
     private static func addArrow(_ e: Edge, to path: CGMutablePath, size r: CGFloat, bars: Bool, tag: Int? = nil) {
         let sign = tag ?? e.tag
         let tail = (sign > 0 ? e.a : e.b).point
         let head = (sign > 0 ? e.b : e.a).point
         let count = abs(sign)
         // Avoid crossings at the midpoint. From the arrow's tail, the
-        // Socolar A1 grid also intersects near 0.289, 0.616 and 0.711.
-        let offset: CGFloat = e.directionOrder == 12 ? 0.40 : 0.68
+        // Socolar A1 grid also intersects near 0.289, 0.384 and 0.711.
+        let socolarBars = bars && e.directionOrder == 12
+        let offset: CGFloat = socolarBars ? 0.65 : 0.68
         let center = point(tail, head, bars && count == 1 ? offset : 0.5)
-        let dx = (head.x - tail.x) * r, dy = (head.y - tail.y) * r
+        let size = socolarBars ? min(r, 0.04) : r
+        let dx = (head.x - tail.x) * size, dy = (head.y - tail.y) * size
         func local(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: center.x + dx*x - dy*y, y: center.y + dy*x + dx*y)
         }

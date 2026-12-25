@@ -11,6 +11,8 @@ public struct Patch: Sendable {
     public let mismatchedVertices: [Vertex]
 
     private let family: Family?
+    private let markings: LocalMarkings?
+    package let incompatibleStars: [Vertex]
     private let boyle: BoylePatch?
     private let shapes: [Shape]
     private let open: [Span: Edge]
@@ -23,6 +25,8 @@ public struct Patch: Sendable {
         if let family, family.isBoyle {
             let marked = BoylePatch(tiles.filter { $0.kind.family == family })
             boyle = marked
+            markings = nil
+            incompatibleStars = []
             boundary = marked.boundary
             mismatchedEdges = marked.mismatchedEdges
             mismatchedVertices = marked.mismatchedVertices
@@ -34,6 +38,8 @@ public struct Patch: Sendable {
             return
         }
         boyle = nil
+        let local = family?.hasA1Markings == true ? LocalMarkings(tiles) : nil
+        markings = local
         shapes = tiles.map(Shape.init)
         var open = [Span: Edge]()
         var badEdges = [Edge]()
@@ -64,6 +70,12 @@ public struct Patch: Sendable {
         if let family, !family.isPenrose {
             for (vertex, star) in stars where !star.fits(family) { badVertices.append(vertex) }
         }
+        incompatibleStars = family?.isPenrose == false ? badVertices : []
+        if let local {
+            badEdges += local.brokenEdges
+            let existing = Set(badVertices)
+            badVertices += local.broken.filter { !existing.contains($0) }
+        }
         self.stars = stars
         self.heads = heads
         self.conflicts = conflicts
@@ -77,6 +89,12 @@ public struct Patch: Sendable {
         guard family == nil || tile.kind.family == family else { return .blocked }
         if let boyle { return boyle.check(tile) }
         let candidate = Shape(tile)
+        let geometry = checkFootprint(candidate)
+        guard geometry == .legal else { return geometry }
+        return markings?.accepts(tile, edges: candidate.edges) == false ? .mismatch : .legal
+    }
+
+    private func checkFootprint(_ candidate: Shape) -> Verdict {
         if shapes.contains(where: { $0.blocks(candidate) }) { return .blocked }
 
         for (i, edge) in candidate.edges.enumerated() {
@@ -95,11 +113,38 @@ public struct Patch: Sendable {
     }
 
     /// Glue an edge of the requested kind in reverse to the exposed edge,
-    /// putting the new tile on its right. Include all distinct matching poses.
-    /// The brush can additionally cycle A1 decorations of the same footprint.
+    /// putting the new tile on its right. Test the footprint first, then
+    /// enumerate its marked fits. A single footprint can have several keys.
     public func placements(on edge: Edge, kind: Kind, strict: Bool) -> [Tile] {
         guard kind.family == family else { return [] }
         if let boyle { return boyle.placements(on: edge, kind: kind, strict: strict) }
+        let faces = footprints(on: edge, kind: kind, strict: strict)
+        guard let markings else { return faces }
+        if strict { return faces.flatMap { markings.candidates(for: $0) } }
+
+        // Defect mode also offers every free rotation, whether or not the
+        // markings agree. Keep distinct marked fits that require a stored key.
+        return faces.flatMap { face -> [Tile] in
+            let period = kind.matchingOrientationCount
+            let free = face.edges.compactMap { side -> Tile? in
+                guard side.direction % period == face.turn else { return nil }
+                return Tile(kind, at: side.a, turn: side.direction)
+            }
+            guard checkFootprint(Shape(face)) == .legal else { return free }
+            let extra = markings.candidates(for: face).filter { fit in
+                !free.contains { AmmannGrid.sameMarkedTile($0, fit) }
+            }
+            return free + extra
+        }
+    }
+
+    /// Geometry probe for independent star tests. Never a placement verdict.
+    package func starFootprints(on edge: Edge, kind: Kind) -> [Tile] {
+        guard kind.family == family, kind.family.hasA1Markings else { return [] }
+        return footprints(on: edge, kind: kind, strict: true)
+    }
+
+    private func footprints(on edge: Edge, kind: Kind, strict: Bool) -> [Tile] {
         guard open[Span(edge.a, edge.b)] == edge else { return [] }
         var matches = [Tile]()
         var defects = [Tile]()
@@ -116,7 +161,7 @@ public struct Patch: Sendable {
             let rotated = Tile(kind, turn: turn)
             guard let join = rotated.edges.first(where: { $0.direction == target }) else { continue }
             let snapped = rotated.translated(by: edge.b - join.a)
-            switch check(snapped) {
+            switch checkFootprint(Shape(snapped)) {
             case .legal: matches.append(snapped)
             case .mismatch:
                 if !strict { defects.append(snapped) }

@@ -74,13 +74,18 @@ extension GeometryTests {
                 expect(poses.insert(key).inserted)
             }
 
-            // Attach a legal neighbor and snap back onto the shared side.
+            // Check geometric reversibility and the independent projection.
+            // Only a compatible marked neighbor can snap back in Strict.
             let patch = Patch([copy])
             for edge in copy.edges {
-                let fits = patch.placements(on: edge, kind: neighbor, strict: true)
+                let fits = patch.starFootprints(on: edge, kind: neighbor)
                 expect(fits.count == 1)
-                expect(patch.placements(on: edge, kind: neighbor, strict: false) == fits)
-                let reverse = Patch(fits).placements(on: edge.reversed, kind: kind, strict: true)
+                for placed in patch.placements(on: edge, kind: neighbor, strict: true) {
+                    expect(patch.check(placed) == .legal)
+                    let returned = Patch([placed]).placements(on: edge.reversed, kind: kind, strict: true)
+                    expect(returned.contains { AmmannGrid.sameMarkedTile(copy, $0) })
+                }
+                let reverse = Patch(fits).starFootprints(on: edge.reversed, kind: kind)
                 expect(reverse.count == (isRhomb ? 2 : 1) && reverse.contains(copy.matchingPose))
                 let common = AmmannGrid([copy] + fits)
                 expect(common.unresolvedCount == 0)
@@ -94,8 +99,14 @@ extension GeometryTests {
             return Tile(kind, at: tile.vertices[isRhomb ? 2 : 1], turn: tile.turn + period)
         }
         expect(AmmannGrid(turned).unresolvedCount == 0)
-        let expanded = try OtherTilings.inflate(turned)
-        let original = try OtherTilings.inflate(sample)
-        expect(Set(expanded) == Set(original))
+        // Neither set of conflicting free motifs may be silently refitted.
+        for input in [turned, sample] {
+            do {
+                _ = try TilingTransform.inflationPreview(input)
+                expect(false, test: "Reject mismatched keys before inflation")
+            } catch {
+                expect(error.localizedDescription.contains("disagree"))
+            }
+        }
     }
 }

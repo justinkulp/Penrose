@@ -24,9 +24,13 @@ Socolar squares use the existing turn field for all twelve orientations. Earlier
 
 ## Fixed tile markings
 
+Penrose 0.9.5 keeps the 0.9.4 file format and the stored registrations. Socolar now draws complete key sectors and reverses the displayed edge arrows to follow the published convention. Strict checks the full markings on Ammann–Beenker and Socolar boards. Contacts accepted by older versions can now appear as defects and block inflation. Opening a 0.9.4 board leaves those contacts in place.
+
 Penrose 0.9.4 retains formats 1–3. A workspace with `fixedA1` set to true stores each Ammann–Beenker and Socolar tile’s turn and, when needed, its local projection in `a1`. A tile without `a1` uses its ordinary rotated markings. Reopening the file preserves any discontinuities between tiles.
 
 Older files did not store the projected markings. When reading one, Penrose reconstructs the previous projection once per connected component and keeps that result with each tile. Where no shared projection existed, each tile gets its own visible markings. The original file stays untouched until you save.
+
+Reconstruction can depend on the order of tiles in a legacy file. Inspect the keys and bars before using a reconstructed board as a scientific reference. Once the markings are fixed, reordering the tiles preserves them.
 
 Earlier app versions may discard these fields and reduce the turns on hexagons and rhombs when saving again. Penrose 0.9.3 and 0.9.4 share the same tab session. Save a separate 0.9.4 file before switching back.
 

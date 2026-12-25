@@ -2,11 +2,23 @@
 
 Develop locally. The GitHub repository is public. Push milestones and publish signed updates only with consent. The running copy may contain the user's current work. Do not quit it automatically. Use the isolated UI check in AGENTS.md.
 
-- Penrose 0.9.4 (build 16) includes seven boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, three conversion pairs, forced moves, hole search, P3 decapods and PDF/SVG export.
+- Penrose 0.9.5 (build 17) includes seven boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, three conversion pairs, forced moves, hole search, P3 decapods and PDF/SVG export.
 - A toggles lines. The Ammann–Beenker and Socolar boards now default to the refined Boyle–Steinhardt A1 decoration. Their Markings menus retain the earlier overlays. The Stampfli square–triangle board retains edge colors.
 - The experimental C4 and F4 boards have independent red and blue patterns and local edge checks. Opening either board upgrades the workspace to format 3. Keep a copy for older versions. See [saved boards](Docs/BoardCompatibility.md).
 - The decapod builder grows ten outward worms of length 2–10,000. The canvas caches placed tiles at native resolution. Drag the scrollbars or hold Space while scrolling to pan.
 - The welcome card opens release notes. The seasonal Dock icon defaults to December 23 through January 2. The Cheer skin is opt-in. Leave the running version open for the user to save and reopen.
+
+## Changes in 0.9.5
+
+- Strict manual placement on Ammann–Beenker and Socolar checks keys, arrows and A1 crossings even when hidden. Tab cycles compatible marked fits. Defect permits conflicting contacts and shows them in red.
+- Auto Complete and Find fill require a unique fully marked fit on Ammann–Beenker and Socolar. Use Inspect for complete key angles. Inflation takes only the marked tiles already present. Place any desired unique fills before inflating.
+
+- [Feature verification](Docs/Verification.md) covers placement, forcing, persistence and rendering. The 8- and 12-fold marked substitutions use local rules. Socolar now shows the published key sectors. The F4 map reads both the source and sink of the triangle arrows.
+- Returning a dragged tile to its origin preserves its exact lattice position and history. Low-zoom centers and Shift-dragging empty space no longer start unintended placements.
+- Inflation preserves local markings and stops on conflicting keys. The preview warns about changes in hole count. Unreliable line calculations pause forced moves and explain the precision limit.
+- All three Penrose conversion paths check for hidden changes to holes. The inverse Boyle maps use local arrow evidence independently of input order.
+- C4 and F4 conversions use the placed markings and check the return trip. Uncertain previews require confirmation. The unit Penrose inverse warns about lost boundary kites.
+- [Conversion checks](Docs/ConversionChecks.md) records the scope of the published results and the experimental line comparison.
 
 ## Changes in 0.9.4
 

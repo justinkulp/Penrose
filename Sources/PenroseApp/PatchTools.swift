@@ -20,22 +20,133 @@ enum PatchOperation: String, Identifiable {
         }
     }
 
+    #if DEBUG
+    // Test convenience only. The live sheet must inspect every warning.
     func result(_ input: [Tile]) throws -> [Tile] {
         try preview(input, strict: true).tiles
     }
 
-    func preview(_ input: [Tile], strict: Bool, steps: Int = 1) throws -> (tiles: [Tile], note: String?) {
+    #endif
+
+    struct Output: Sendable {
+        let id = UUID()
+        let tiles: [Tile]
+        var note: String?
+        var warning: String?
+
+        // A modal alert can process a completed background edit. Apply only
+        // the exact output the user reviewed, even after “Use Anyway”.
+        @MainActor func apply(to studio: Studio, red: Bool, blue: Bool, isCurrent: () -> Bool,
+                              present: (NSAlert) -> NSApplication.ModalResponse) -> Bool {
+            guard let destination = tiles.first?.kind.family, isCurrent() else { return false }
+            if let warning {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                let inflating = destination == studio.family
+                alert.messageText = inflating ? "Use this inflation anyway?" : "Use this conversion anyway?"
+                let change = inflating
+                    ? "This replaces the current patch with the preview. Undo restores the original."
+                    : "This replaces the \(destination.title) board. The source stays available."
+                alert.informativeText = warning + "\n\n" + change
+                alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+                alert.addButton(withTitle: "Use Anyway").hasDestructiveAction = true
+                guard present(alert) == .alertSecondButtonReturn, isCurrent() else { return false }
+            }
+            studio.acceptTransform(tiles, red: red, blue: blue)
+            return true
+        }
+    }
+
+    func preview(_ input: [Tile], strict: Bool, steps: Int = 1) throws -> Output {
         if self == .convert, let family = input.first?.kind.family, !family.isPenrose {
             let conversion = try BoyleConversion.convert(input, strict: strict)
-            return (AmmannGrid.preservingFit(conversion.tiles), conversion.note)
+            return Output(tiles: conversion.tiles, note: conversion.warning == nil ? conversion.note : nil,
+                          warning: conversion.warning)
         }
         let operation: TilingTransform
         switch self {
-        case .inflate: return (AmmannGrid.preservingFit(try Inflation.run(input, steps: steps)), nil)
+        case .inflate: return try Inflation.run(input, steps: steps)
         case .convert: operation = .convert
         case .scaled: operation = .scaled
         }
-        return (AmmannGrid.preservingFit(try operation.apply(to: input)), nil)
+        let tiles = try operation.apply(to: input)
+        // Whole-tile completions can hide a missing face. Check the exact
+        // marked source, including any gaps between disconnected pieces.
+        var output = Output(tiles: tiles)
+        let source = Set(input)
+        let extra: Set<Tile>
+        var warnings = [String]()
+        if self == .scaled {
+            extra = try Self.additionalDarts(in: tiles, source: source)
+        } else {
+            let recovered: Set<Tile>
+            do {
+                recovered = Set(try TilingTransform.convert.apply(to: tiles))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                output.warning = "These tiles cannot be converted back. " + error.localizedDescription
+                return output
+            }
+            extra = recovered.subtracting(source)
+            let omitted = source.subtracting(recovered).count
+            if omitted > 0 {
+                let count = omitted == 1 ? "one boundary kite" : "\(omitted) boundary kites"
+                warnings.append("Unpaired half-kites do not determine a unique rhomb. Converting back would lose \(count) and the corresponding markings.")
+            }
+        }
+
+        try Task.checkCancellation()
+        let before = PatchStatistics(input, patch: Patch(input)).holes
+        let after = PatchStatistics(tiles, patch: Patch(tiles)).holes
+        if before != after {
+            warnings.append("This conversion changes the number of holes from \(before) to \(after).")
+        } else if before > 0 && !extra.isEmpty {
+            // A hole can shrink without disappearing. Hole edges are
+            // oriented like the edges of a tile placed inside the hole.
+            let added = Set(extra.flatMap(\.edges))
+            if HoleSolver.holes(in: input).contains(where: { !added.isDisjoint(with: $0.edges) }) {
+                warnings.append("The result cannot preserve the original rim of a hole.")
+            }
+        }
+
+        // Report ordinary extensions of the outer rim in the preview.
+        // Reserve confirmation for lost tiles or changes to a hole.
+        if !extra.isEmpty {
+            let count = extra.count
+            let message: String
+            if self == .scaled {
+                let darts = count == 1 ? "one more dart" : "\(count) more darts"
+                message = "The same rhombs would result from a patch with \(darts)."
+            } else {
+                let kind = input.first?.kind.family == .rhombs ? "thin rhomb" : "kite"
+                let added = count == 1 ? "one \(kind)" : "\(count) \(kind)s"
+                message = "Converting back would add \(added)."
+            }
+            if warnings.isEmpty { output.note = message } else { warnings.append(message) }
+        }
+        if !warnings.isEmpty { output.warning = warnings.joined(separator: " ") }
+        return output
+    }
+
+    // In the ×φ map each kite has its own thin rhomb. Only darts can
+    // disappear into the neighboring tiles. Two thick halves sharing a
+    // single arrow encode a dart with that arrow from its head to its notch.
+    private static func additionalDarts(in rhombs: [Tile], source: Set<Tile>) throws -> Set<Tile> {
+        var open = Set<PenroseCore.Edge>(), extra = Set<Tile>()
+        for tile in rhombs where tile.kind == .thick {
+            try Task.checkCancellation()
+            for edge in tile.edges where abs(edge.tag) == 1 {
+                guard open.remove(edge.reversed) != nil else {
+                    open.insert(edge)
+                    continue
+                }
+                let axis = edge.tag > 0 ? edge : edge.reversed
+                let dart = Tile(.dart, at: axis.a.overPhi, turn: axis.direction - 1)
+                if !source.contains(dart) { extra.insert(dart) }
+            }
+        }
+        return extra
     }
 }
 
@@ -94,22 +205,29 @@ struct TransformSheet: View {
     @State private var layer = 1
     @State private var red = true
     @State private var blue = true
+    @State private var showInflationMarks = true
 
-    private struct Request: Equatable {
+    struct Request: Equatable {
         let steps, boardRevision: Int
+        let strict: Bool
+
+        @MainActor init(studio: Studio, steps: Int) {
+            self.steps = steps
+            boardRevision = studio.boardRevision
+            strict = studio.document.strict
+        }
     }
 
     private struct Preview {
         let request: Request
-        var tiles: [Tile]?
-        var note: String?
+        var output: PatchOperation.Output?
         var problem: String?
     }
 
     // Auto Complete may change the source while the sheet is open.
-    private var request: Request { Request(steps: steps, boardRevision: studio.boardRevision) }
+    private var request: Request { Request(studio: studio, steps: steps) }
     private var current: Preview? { preview?.request == request ? preview : nil }
-    private var result: [Tile]? { current?.tiles }
+    private var result: [Tile]? { current?.output?.tiles }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -152,12 +270,19 @@ struct TransformSheet: View {
                         Image(systemName: "arrow.right").foregroundStyle(Color.quiet)
                         Text(counts(result)).foregroundStyle(Color.pine)
                     }
-                    if layer == 0 ? studio.family.isBoyle : result?.first?.kind.family.isBoyle == true {
+                    if operation == .inflate && studio.family.hasA1Markings {
+                        Spacer()
+                        Toggle("Arrows and A1 lines", isOn: $showInflationMarks).toggleStyle(.checkbox)
+                    } else if layer == 0 ? studio.family.isBoyle : result?.first?.kind.family.isBoyle == true {
                         Spacer()
                         Toggle("Red lines", isOn: $red).toggleStyle(.checkbox)
                         Toggle("Blue lines", isOn: $blue).toggleStyle(.checkbox)
                     }
                 }.font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                if let warning = current?.output?.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                }
                 Text(explanation).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -165,28 +290,32 @@ struct TransformSheet: View {
                 Button(result == nil && operation != .inflate ? "Close" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if result != nil || operation == .inflate {
+                    let offered = current?.output
                     Button(operation == .inflate ? "Inflate" : "Use converted patch") {
-                        guard let result else { return }
-                        studio.acceptTransform(result, red: red, blue: blue)
-                        dismiss()
+                        guard let output = offered else { return }
+                        if output.apply(to: studio, red: red, blue: blue,
+                                        isCurrent: { current?.output?.id == output.id },
+                                        present: { $0.runModal() }) {
+                            dismiss()
+                        }
                     }.disabled(result == nil).keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(23).frame(width: 600).background(Color.shell)
         .task(id: request) { [request] in
-            let input = studio.tiles, action = operation, strict = studio.document.strict
+            let input = studio.tiles, action = operation
             do {
                 if action == .inflate { try await Task.sleep(for: .milliseconds(120)) }
                 let worker = Task.detached(priority: .userInitiated) {
-                    try action.preview(input, strict: strict, steps: request.steps)
+                    try action.preview(input, strict: request.strict, steps: request.steps)
                 }
                 let output = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, request == self.request else { return }
                 if output.tiles.first?.kind.family.isBoyle == true { layer = 2 }
-                preview = Preview(request: request, tiles: output.tiles, note: output.note)
+                preview = Preview(request: request, output: output)
             } catch {
                 guard !Task.isCancelled, request == self.request else { return }
                 preview = Preview(request: request, problem: error.localizedDescription)
@@ -228,19 +357,22 @@ struct TransformSheet: View {
 
     private var explanation: String {
         if operation == .inflate {
+            if studio.family.hasA1Markings {
+                return "Each placed tile determines its own children. The dashed line shows the enlarged patch. Gaps can remain at exposed edges and holes. Use forced moves or Find fill first to include a unique completion."
+            }
             return "The dashed outline shows the original patch at the total scale. Each step adds whole tiles at the rim, so some extend beyond the outline."
         }
+        let note = current?.output?.note.map { $0 + " " } ?? ""
         if operation == .scaled {
-            return "The original patch is scaled by φ. Each long side becomes the diagonal of a thick rhomb. This replaces the rhomb board. Undo restores it."
+            return note + "Each long side scaled by φ becomes a thick rhomb diagonal. This map changes the bar positions. It replaces the rhomb board. Undo restores it."
         }
         if !studio.family.isPenrose {
-            let warning = current?.note.map { $0 + " " } ?? ""
             let dest = result?.first?.kind.family.title ?? "the destination"
-            return warning + "This replaces the " + dest + " board. The source stays available. Undo restores both boards."
+            return note + "This replaces the " + dest + " board. The source stays available. Undo restores both boards."
         }
         let rim = studio.family == .rhombs ? "Boundary half-kites are completed." :
             "Unpaired boundary half-kites are omitted. Darts determine whole thick rhombs."
-        return rim + " This replaces the other board. Undo restores it."
+        return note + rim + " This replaces the other board. Undo restores it."
     }
 
     private func comparison(_ result: [Tile]) -> some View {
@@ -257,8 +389,11 @@ struct TransformSheet: View {
         let twist: CGFloat = toShield ? .pi/12 : (fromShield ? -.pi/12 : 0)
         let original = CGAffineTransform(rotationAngle: twist).scaledBy(x: factor, y: factor)
         let red = red, blue = blue
-        let beforeBars = (red || blue) && studio.family.isBoyle
-        let afterBars = (red || blue) && result.first?.kind.family.isBoyle == true
+        let inspect = operation != .inflate || (studio.family.hasA1Markings && showInflationMarks)
+        let beforeMarks = inspect && !studio.family.isBoyle
+        let afterMarks = inspect && result.first?.kind.family.isBoyle == false
+        let beforeBars = beforeMarks || (studio.family.isBoyle && (red || blue))
+        let afterBars = afterMarks || (result.first?.kind.family.isBoyle == true && (red || blue))
         let angle = studio.family.angle
         let style = studio.preferences.style
         let layer = layer
@@ -280,10 +415,10 @@ struct TransformSheet: View {
                 g.rotate(by: angle)
                 if layer == 0 {
                     g.concatenate(original)
-                    TileArt.draw(before, in: g, scale: s * factor, marks: false, bars: beforeBars,
+                    TileArt.draw(before, in: g, scale: s * factor, marks: beforeMarks, bars: beforeBars,
                                  style: style, redBars: red, blueBars: blue)
                 } else {
-                    TileArt.draw(result, in: g, scale: s, marks: false, bars: afterBars,
+                    TileArt.draw(result, in: g, scale: s, marks: afterMarks, bars: afterBars,
                                  style: style, redBars: red, blueBars: blue)
                     if layer == 1 {
                         let outline = CGMutablePath()
@@ -328,6 +463,12 @@ struct FitBar: View {
             }
         }
         .background(Color.shell)
+        .alert("Forced moves paused", isPresented: $studio.showPrecisionWarning,
+               presenting: studio.analysis?.precisionWarning) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { reason in
+            Text(reason)
+        }
     }
 
     private var actions: some View {
@@ -359,6 +500,12 @@ struct FitBar: View {
             if studio.isAutoCompleting {
                 ProgressView().controlSize(.small)
                 Text("Placing forced tiles…")
+                Spacer(minLength: 0)
+            } else if let reason = studio.analysis?.precisionWarning {
+                Button { studio.showPrecisionWarning = true } label: {
+                    Label("Precision limit", systemImage: "exclamationmark.triangle")
+                }
+                .fixedSize().foregroundStyle(Color.warning).help(reason)
                 Spacer(minLength: 0)
             } else if let info = studio.analysis {
                 let conflict = info.exterior == nil && (info.lineConflict || info.forcedConflict)
@@ -435,7 +582,10 @@ struct FitBar: View {
     @ViewBuilder private func counts(_ info: BoundaryAnalysis) -> some View {
         HStack(spacing: 6) {
             Label("\(info.moves.count - info.lineMoves.count) local", systemImage: "plus.circle.fill")
-                .foregroundStyle(Color.pine).help("Distinct tiles forced by local contacts")
+                .foregroundStyle(Color.pine)
+                .help(studio.family.hasA1Markings
+                      ? "One fully marked fit. Different vertex keys, arrows or A1 lines count as different fits."
+                      : "Distinct tiles forced by local contacts")
             if studio.inference != .off {
                 Text("+ \(info.lineMoves.count) by lines").foregroundStyle(Color.indigo)
                     .help("Additional tiles forced by straight lines. Indigo marks edges narrowed to one fit.")
@@ -443,7 +593,9 @@ struct FitBar: View {
         }
         Label("\(info.blockedEdges.count) blocked", systemImage: "xmark.circle.fill")
             .foregroundStyle(info.blockedEdges.isEmpty ? Color.quiet : .warning)
-            .help(info.exterior == nil
+            .help(studio.family.hasA1Markings
+                  ? "No tile matches the local stars and all fixed markings at these edges."
+                  : info.exterior == nil
                   ? "\(info.lineBlockedEdges.count) of these edges lost all their local fits when lines were extended."
                   : "Edges with no fit or a withheld move. \(info.lineBlockedEdges.count) lost every fit to extended lines.")
     }

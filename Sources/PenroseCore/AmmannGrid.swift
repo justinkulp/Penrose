@@ -31,6 +31,40 @@ public struct AmmannGrid: Sendable {
         public var isEmpty: Bool { segments.isEmpty && arrows.isEmpty }
     }
 
+    /// Compare the actual bars in tile coordinates. Relabelling corners
+    /// may reverse a clipped segment or change endpoint roundoff.
+    static func sameBars(_ a: [Segment], _ b: [Segment], tolerance: CGFloat = 1e-12) -> Bool {
+        guard a.count == b.count else { return false }
+        func near(_ p: CGPoint, _ q: CGPoint) -> Bool {
+            hypot(p.x - q.x, p.y - q.y) < tolerance
+        }
+        var unused = b
+        for line in a {
+            guard let index = unused.firstIndex(where: { other in
+                line.normal == other.normal &&
+                ((near(line.a, other.a) && near(line.b, other.b)) ||
+                 (near(line.a, other.b) && near(line.b, other.a)))
+            }) else { return false }
+            unused.remove(at: index)
+        }
+        return true
+    }
+
+    /// Compare the physical arrows, keys and bars even when the two tiles
+    /// number their corners differently or encode the same motif differently.
+    public static func sameMarkedTile(_ a: Tile, _ b: Tile) -> Bool {
+        guard a.kind.family.hasA1Markings, a.matchingPose == b.matchingPose else { return false }
+        if a == b { return true }
+        let shift = Vertex.zero(order: a.origin.order) - a.origin
+        let pieces = AmmannGrid(placed: [a.translated(by: shift), b.translated(by: shift)]).decorations
+        let vertices = b.vertices
+        guard pieces[0].arrows.count == vertices.count, pieces[1].arrows.count == vertices.count else { return false }
+        for (v, arrow) in zip(a.vertices, pieces[0].arrows) {
+            guard let i = vertices.firstIndex(of: v), pieces[1].arrows[i] == arrow else { return false }
+        }
+        return sameBars(pieces[0].segments, pieces[1].segments, tolerance: 1e-8)
+    }
+
     public let decorations: [Decoration]
     public var segments: [[Segment]] { decorations.map(\.segments) }
     /// Number of tiles for which a shared projection could not be fitted.
@@ -152,8 +186,14 @@ public struct AmmannGrid: Sendable {
         return result
     }()
 
-    private static func localDecoration(_ tile: Tile) -> Decoration {
-        guard let registration = tile.a1 else { return freeDecoration(tile) }
+    /// Read the registration in its current orientation without fitting
+    /// any neighbors. A free motif uses the canonical isolated window.
+    static func registration(of tile: Tile) -> A1Registration? {
+        guard let registration = tile.a1 else {
+            guard let fit = OtherTilings.gridPhase([Tile(tile.kind, turn: tile.turn)]) else { return nil }
+            return A1Registration(x: fit.x, y: fit.y, m: fit.m, n: fit.n,
+                                  turn: tile.turn, tieTurn: tile.turn)
+        }
         let family = tile.kind.family, order = family.order
         let steps = modulo(tile.turn - registration.turn, order)
         let r = Vertex.unit((order / 2 - 1) * steps, order: order).point
@@ -163,10 +203,18 @@ public struct AmmannGrid: Sendable {
         if order == 12 {
             for _ in 0..<steps { (m, n) = (3 - n, m) }
         }
+        return A1Registration(x: phase.x, y: phase.y, m: m, n: n, turn: tile.turn,
+                              tieTurn: (steps + registration.tieTurn) % order)
+    }
+
+    private static func localDecoration(_ tile: Tile) -> Decoration {
+        guard tile.a1 != nil, let reg = registration(of: tile) else { return freeDecoration(tile) }
+        let family = tile.kind.family, order = family.order
+        let phase = CGPoint(x: reg.x, y: reg.y), m = reg.m, n = reg.n
         let ring = Tile(tile.kind, turn: tile.turn).vertices
         let points = ring.map(\.point)
         var piece = Decoration()
-        piece.arrows = ArrowFit(phase: phase, m: m, n: n, turn: (steps + registration.tieTurn) % order, order: order).marks(ring)
+        piece.arrows = ArrowFit(phase: phase, m: m, n: n, turn: reg.tieTurn, order: order).marks(ring)
         for line in lineFamilies(family, phase: phase, m: m, n: n) {
             line.appendClipped(points, origin: tile.origin.point, to: &piece.segments)
         }
@@ -183,6 +231,21 @@ public struct AmmannGrid: Sendable {
                     b: CGPoint(x: $0.b.x + offset.x, y: $0.b.y + offset.y))
         }
         return piece
+    }
+
+    /// Project the allowed shifts for the painted bars onto each internal
+    /// axis. Work in tile coordinates even on a distant board.
+    static func lineBounds(of tile: Tile, registration r: A1Registration,
+                           visit: (SIMD2<Double>, Double, Double) -> Void) {
+        let f = tile.kind.family, order = f.order
+        let points = Tile(tile.kind, turn: tile.turn).vertices.map(\.point)
+        let families = lineFamilies(f, phase: CGPoint(x: r.x, y: r.y), m: r.m, n: r.n)
+        for (i, family) in families.enumerated() {
+            let j = order == 8 ? i : 4 * (i / 2) + i % 2
+            let u = Vertex.unit(j * (order / 2 - 1), order: order).point
+            let band = family.phaseBounds(points)
+            visit(SIMD2(u.x, u.y), band.lowerBound, band.upperBound)
+        }
     }
 
     /// One quasiperiodically spaced family of parallel lines.
@@ -211,16 +274,58 @@ public struct AmmannGrid: Sendable {
             return (u + Self.h * (b + 0.5)) / (2 * Self.lambda)
         }
 
-        func appendClipped(_ points: [CGPoint], origin: CGPoint, to bars: inout [Segment]) {
-            let heights = points.map { normal.x * $0.x + normal.y * $0.y }
-            guard let lo = heights.min(), let hi = heights.max() else { return }
+        private func indices(_ lo: CGFloat, _ hi: CGFloat) -> ClosedRange<Int> {
             // Invert the mean spacing. The rounding in position displaces
             // each line by less than two indices from this linear estimate.
             func estimate(_ x: CGFloat) -> Int {
                 if residue == 0 { return Int(floor(x * (1 + Self.q) / (2 * Self.q))) }
                 return Int(floor((Self.lambda*x - CGFloat(2*residue)) / 3))
             }
-            for k in (estimate(lo)-2)...(estimate(hi)+2) {
+            return (estimate(lo)-2)...(estimate(hi)+2)
+        }
+
+        // Invert the same integer choices as position(k). A visible bar
+        // must stay put. A bar outside the polygon may move, provided it
+        // stays on the same side of the projected interval.
+        func phaseBounds(_ points: [CGPoint]) -> ClosedRange<CGFloat> {
+            let heights = points.map { normal.x * $0.x + normal.y * $0.y }
+            let lo = heights.min()!, hi = heights.max()!
+            var lower: CGFloat = -4, upper: CGFloat = 4
+            for k in indices(lo, hi) {
+                let d = position(k)
+                if residue == 0 {
+                    let q = Self.q, base = q * (CGFloat(k) + 0.5)
+                    // d = base + (1-q) a, with a decreasing in phase.
+                    let a = ((d-base)/(1-q)).rounded()
+                    if d < hi {
+                        let last = d <= lo ? floor((lo-base)/(1-q)) : a
+                        lower = max(lower, base - (1+q)*(last+0.5))
+                    }
+                    if d > lo {
+                        let first = d >= hi ? ceil((hi-base)/(1-q)) : a
+                        upper = min(upper, base - (1+q)*(first-0.5))
+                    }
+                } else {
+                    let u = CGFloat(3*k + 2*residue), h = Self.h, l = Self.lambda
+                    func index(_ x: CGFloat) -> CGFloat { (2*l*x-u)/h - 0.5 }
+                    let b = index(d).rounded()
+                    if d > lo {
+                        let first = d >= hi ? ceil(index(hi)) : b
+                        lower = max(lower, (h*first-u)*l/2)
+                    }
+                    if d < hi {
+                        let last = d <= lo ? floor(index(lo)) : b
+                        upper = min(upper, (h*(last+1)-u)*l/2)
+                    }
+                }
+            }
+            return min(lower, phase)...max(upper, phase)
+        }
+
+        func appendClipped(_ points: [CGPoint], origin: CGPoint, to bars: inout [Segment]) {
+            let heights = points.map { normal.x * $0.x + normal.y * $0.y }
+            guard let lo = heights.min(), let hi = heights.max() else { return }
+            for k in indices(lo, hi) {
                 let d = position(k)
                 guard d > lo && d < hi else { continue }
                 // All five A1 polygons are convex. The bars cross the

@@ -135,10 +135,10 @@ struct Palette: View {
                 } else {
                     if doc.family == .octagonal {
                         flag("Edge & vertex arrows", flag: \.marks, key: .marks)
-                            .help("Arrows and vertex keys stay with each tile. Strict still checks vertex stars.")
+                            .help("Strict checks complete vertex keys, edge arrows and A1 lines even when hidden.")
                     } else if doc.family == .socolar {
-                        flag("Projection arrows", flag: \.marks, key: .marks)
-                            .help("Arrows stay with each tile. Vertex arrows point to the sink of the dual F4 triangle. Strict still checks vertex stars.")
+                        flag("Edge arrows & keys", flag: \.marks, key: .marks)
+                            .help("Sectors show each corner’s part of the shared key. Strict checks the complete key, edge arrows and A1 lines even when hidden.")
                     } else {
                         flag(doc.family == .rhombs ? "Edge arrows" : (doc.family == .kites ? "Vertex marks" : "Vertex stars"), flag: \.marks, key: .marks)
                     }
@@ -224,6 +224,7 @@ struct Palette: View {
     private var matchingHint: String {
         if !doc.strict { return "Conflicts are allowed and highlighted in red." }
         if doc.family.isBoyle { return "Both patterns must match. The brush offers both faces." }
+        if doc.family.hasA1Markings { return "Stars, keys, arrows and A1 lines must agree, even when hidden." }
         return doc.family.isPenrose ? "New tiles must match every contact." : "Each corner must fit an allowed vertex star."
     }
 
@@ -366,12 +367,15 @@ struct Palette: View {
                 Spacer()
                 if n > 0 {
                     let matched = studio.inference == .exterior ? "Arrows agree" : "All matched"
-                    let status = studio.analysis?.lineConflict == true ? "Local match" : matched
+                    let localOnly = studio.analysis?.lineConflict == true || studio.analysis?.precisionWarning != nil
+                    let status = localOnly ? "Local match" : matched
                     Label(conflicts ? "Defects" : status,
                           systemImage: conflicts ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(conflicts ? Color.warning : Color.pine)
-                    .help("Checks contacts within this patch only")
+                    .help(doc.family.hasA1Markings
+                          ? "Checks vertex stars, keys, edge arrows and A1 lines at every contact."
+                          : "Checks contacts within this patch only")
                 }
             }
             DisclosureGroup(isExpanded: $studio.statisticsVisible) {

@@ -21,7 +21,7 @@ extension GeometryTests {
             }
 
             let sample = OtherTilings.example(family)
-            let expanded = try OtherTilings.inflate(sample)
+            let expanded = try OtherTilings.inflate(AmmannGrid.preservingFit(sample))
             for patch in [sample, expanded] {
                 let grid = AmmannGrid(patch)
                 expect(grid.unresolvedCount == 0)
@@ -49,7 +49,7 @@ extension GeometryTests {
 
     /// Check the drawn fragments geometrically, independent of the cut phase
     /// or formula for indexing the parallel lines.
-    private func checkGrid(_ tiles: [Tile], _ fragments: [[AmmannGrid.Segment]]) {
+    func checkGrid(_ tiles: [Tile], _ fragments: [[AmmannGrid.Segment]]) {
         expect(!tiles.isEmpty && tiles.count == fragments.count)
         let oct = tiles[0].kind.family == .octagonal
         let directions = oct ? 4 : 6

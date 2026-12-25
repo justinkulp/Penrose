@@ -182,9 +182,14 @@ struct Inspector: View {
     private func coordinates(_ tile: Tile) -> some View {
         let edges = tile.edges
         let symbols = tile.boyleArrows
+        let keys = tile.kind.family.hasA1Markings
+            ? AmmannGrid(placed: [tile]).decorations[0].arrows.map { arrow in
+                arrow.socolarKey.map { $0 * 30 } ?? (arrow.vertexDirection * 45 / 2)
+            } : []
         return Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
             GridRow {
                 Text("Vertex"); Text("Coefficients"); Text("Outgoing edge")
+                if !keys.isEmpty { Text("Key").help("Rotation of the complete vertex key, including sectors outside this tile") }
             }.font(.caption.bold()).foregroundStyle(Color.quiet)
             ForEach(edges.indices, id: \.self) { i in
                 let edge = edges[i]
@@ -204,6 +209,7 @@ struct Inspector: View {
                             Text(degrees)
                         }
                     }
+                    if keys.indices.contains(i) { Text("\(keys[i])°").monospacedDigit() }
                 }
             }
         }.textSelection(.enabled)

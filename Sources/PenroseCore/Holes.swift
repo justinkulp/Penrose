@@ -144,7 +144,8 @@ public struct Hole: Sendable {
     }
 
     /// Search simple, island-free holes. Only exhaustively failed searches
-    /// or impossible areas yield .impossible. Limits and stale rims do not.
+    /// or impossible areas yield .impossible. For Ammann–Beenker and Socolar
+    /// the entire marked filling must be unique across all inventories.
     public func solve(against tiles: [Tile]) -> FillResult {
         guard !family.isBoyle, edges.count <= 130, tiles.allSatisfy({ $0.kind.family == family }) else {
             return .inconclusive
@@ -159,16 +160,32 @@ public struct Hole: Sendable {
         }
 
         let fixed = Set(edges)
+        let marked = family.hasA1Markings
         var budget = 500_000
-        func search(_ front: [Edge], _ fill: [Tile], _ left: [Kind: Int]) -> FillResult {
+        var first: [Tile]?
+
+        // nil means this branch was exhausted. A result stops the search.
+        func search(_ front: [Edge], _ fill: [Tile], _ left: [Kind: Int]) -> FillResult? {
+            if marked && Task.isCancelled { return .inconclusive }
             // Edge cancellation proves exact coverage: the oriented boundary
             // of the disjoint tile interiors equals the original polygon.
             if front.isEmpty {
-                return left.values.allSatisfy { $0 == 0 } ? .filled(fill) : .impossible
+                guard left.values.allSatisfy({ $0 == 0 }) else { return nil }
+                // A full result must survive saving and reopening the board.
+                guard fill.allSatisfy({ tile in
+                    tile.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 }
+                }) else { return .inconclusive }
+                guard marked else { return .filled(fill) }
+                if let first {
+                    if Set(first) != Set(fill) { return .inconclusive }
+                } else {
+                    first = fill
+                }
+                return nil
             }
             let sides = 4 * left.values.reduce(0, +)
                 + 2 * left[.hexagon, default: 0] - left[.triangle, default: 0]
-            guard front.count <= sides else { return .impossible }
+            guard front.count <= sides else { return nil }
             // P2 and P3 have pairwise constraints. For vertex stars the board
             // and the fill can jointly rule out a tile that fits each alone.
             let placed = family.isPenrose ? Patch(fill) : (fill.isEmpty ? board : Patch(tiles + fill))
@@ -182,7 +199,15 @@ public struct Hole: Sendable {
                     choices = kinds.flatMap { owner.placements(on: edge.reversed, kind: $0, strict: true) }
                         .filter { other.check($0) == .legal }
                 } else {
-                    choices = kinds.flatMap { placed.placements(on: edge.reversed, kind: $0, strict: true) }
+                    // The brush, forcing and this branch all use the same
+                    // marked fits, including new point contacts inside the hole.
+                    let fits = kinds.flatMap { placed.placements(on: edge.reversed, kind: $0, strict: true) }
+                    if marked {
+                        budget -= kinds.count + fits.count
+                        guard budget >= 0 else { return .inconclusive }
+                        if !choices.isEmpty && fits.count >= choices.count { continue }
+                    }
+                    choices = fits
                 }
                 if choices.count < 2 { break } // Propagate forced moves first.
             }
@@ -198,18 +223,14 @@ public struct Hole: Sendable {
                 }
                 var remaining = left
                 remaining[tile.kind, default: 0] -= 1
-                let result = search(next, fill + [tile], remaining)
-                if case .impossible = result { continue }
-                return result
+                if let result = search(next, fill + [tile], remaining) { return result }
             }
-            return .impossible
+            return nil
         }
         for counts in inventories {
             guard counts.values.reduce(0, +) <= 64 else { return .inconclusive }
-            let result = search(edges, [], counts)
-            if case .impossible = result { continue }
-            return result
+            if let result = search(edges, [], counts) { return result }
         }
-        return .impossible
+        return first.map(FillResult.filled) ?? .impossible
     }
 }

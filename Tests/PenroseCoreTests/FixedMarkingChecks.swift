@@ -5,8 +5,10 @@ extension GeometryTests {
     func fixedMarkingChecks() throws {
         for family in [Family.octagonal, .socolar] {
             let sample = OtherTilings.example(family)
-            let inflated = try OtherTilings.inflate(sample)
-            for patch in [sample, inflated] {
+            let inflated = try OtherTilings.inflate(AmmannGrid.preservingFit(sample))
+            // Exercise initial registration on fresh geometry. Inflation
+            // already carries its own marks, tested in InflationChecks.
+            for patch in [sample, inflated.map(\.matchingPose)] {
                 let fit = AmmannGrid(patch)
                 let placed = AmmannGrid.preservingFit(patch)
                 let fixed = AmmannGrid(placed: placed).decorations
@@ -59,10 +61,10 @@ extension GeometryTests {
                 compareBars(local.segments, fixed[i].segments)
             }
 
-            // A legal new contact must also leave the chosen markings alone.
+            // Even a Defect contact must leave the chosen markings alone.
             let neighbor: Kind = family == .octagonal ? .octSquare : .hexagon
             let square = Tile(kind)
-            let fits = Patch([square]).placements(on: square.edges[0], kind: neighbor, strict: true)
+            let fits = Patch([square]).starFootprints(on: square.edges[0], kind: neighbor)
             expect(fits.count == 1)
             for i in square.vertices.indices {
                 let pose = Tile(kind, at: square.vertices[i], turn: i * (family.order / 4))
@@ -99,7 +101,7 @@ extension GeometryTests {
 
     // Clipping and tile templates can enumerate and orient segments differently.
     // Consume each match once, comparing both endpoints and the unoriented axis.
-    private func compareBars(_ expected: [AmmannGrid.Segment], _ actual: [AmmannGrid.Segment],
+    func compareBars(_ expected: [AmmannGrid.Segment], _ actual: [AmmannGrid.Segment],
                              normal: (Int) -> Int = { $0 }, transform: (CGPoint) -> CGPoint = { $0 }) {
         func near(_ p: CGPoint, _ q: CGPoint) -> Bool {
             hypot(p.x - q.x, p.y - q.y) < 1e-8

@@ -6,6 +6,8 @@ public enum BoyleConversion {
     public struct Result: Sendable {
         public let tiles: [Tile]
         public let note: String?
+        /// A non-nil warning requires explicit confirmation in the editor.
+        public let warning: String?
     }
 
     fileprivate struct Failure: LocalizedError {
@@ -16,14 +18,22 @@ public enum BoyleConversion {
     /// Defect mode still requires exact, nonoverlapping geometry. Only relax
     /// marking contacts after the exact decoration search has failed.
     public static func convert(_ tiles: [Tile], strict: Bool = true) throws -> Result {
+        try convert(tiles, strict: strict, checkReturn: true)
+    }
+
+    private static func convert(_ tiles: [Tile], strict: Bool, checkReturn: Bool) throws -> Result {
+        try Task.checkCancellation()
         guard let family = tiles.first?.kind.family,
               tiles.allSatisfy({ $0.kind.family == family }) else {
             throw Failure("Choose a nonempty patch of one family.")
         }
         try checkGeometry(tiles)
-        let grid = family == .octagonal || family == .socolar ? AmmannGrid(tiles) : nil
+        let grid = family == .octagonal || family == .socolar ? AmmannGrid(placed: tiles) : nil
         let faces: [Tile]
-        var notes = [String]()
+        var notes = [String](), warnings = [String]()
+        func warn(_ problem: String) {
+            warnings.append(problem)
+        }
         switch family {
         case .octagonal:
             faces = tiles.map { Tile($0.kind == .octSquare ? .c4Square : .c4Rhomb,
@@ -38,26 +48,33 @@ public enum BoyleConversion {
         case .socolar, .boyleF4:
             let mapped = try ShieldMap.convert(tiles, grid: grid)
             faces = mapped.tiles
-            if let note = mapped.note { notes.append(note) }
+            if let note = mapped.note {
+                if family.isBoyle { warn(note) } else { notes.append(note) }
+            }
         default:
             throw Failure("Choose Ammann–Beenker, Boyle’s C4, Socolar or Boyle’s F4.")
         }
         guard !faces.isEmpty else { throw Failure("No complete face could be recovered.") }
         let result: [Tile]
         if family.isBoyle {
-            result = faces
-            try checkGeometry(result)
+            try checkGeometry(faces)
+            let recovery = try ConversionLines(boyle: tiles).recover(faces)
+            result = recovery.tiles
+            if recovery.uncertain > 0 {
+                warn("Could not verify the A1 lines and arrows on \(recovery.uncertain) of \(faces.count) tiles against the source markings.")
+            }
             let hub: Kind = family == .boyleC4 ? .c4Octagon : .f4Dodecagon
             if Set(tiles.filter { $0.kind == hub }.map(\.origin)) != Set(tiles.flatMap(\.parentVertices)) {
                 let name = family == .boyleC4 ? "octagons" : "dodecagons"
-                notes.append("Missing or isolated \(name) have no counterpart.")
+                warn("Missing or isolated \(name) have no counterpart.")
             }
             let source = Patch(tiles)
             if !source.mismatchedEdges.isEmpty || !source.mismatchedVertices.isEmpty {
-                notes.append("The unmarked patch cannot record broken red or blue lines.")
+                warn("The source has broken red or blue contacts. The A1 patch may lose these breaks.")
             }
-            if !Patch(result).mismatchedVertices.isEmpty {
-                notes.append("The converted patch contains incompatible vertex stars.")
+            let destination = Patch(result)
+            if !destination.mismatchedVertices.isEmpty || !destination.mismatchedEdges.isEmpty {
+                warn("The converted patch has incompatible vertex stars, keys, edge arrows or A1 lines.")
             }
         } else {
             var seen = Set<Vertex>()
@@ -66,26 +83,29 @@ public enum BoyleConversion {
             let pieces = faces + vertices.map { Tile(hub, at: $0) }
             try checkGeometry(pieces)
             var solver = Decorations(pieces)
-            // Compute a common projection for the new board. Its arrows can
-            // differ from manually placed ones. Leave the source intact.
+            // Constrain the new board using the actual placed arrows.
+            // A second, unconstrained search can only provide a warned preview.
             var fitted = solver
             let guided = grid.map { fitted.useArrows(of: tiles, grid: $0) } ?? false
-            let aligned = guided ? try fitted.solve() : nil
+            var aligned: [Tile]?
+            if guided {
+                if family == .socolar {
+                    var preferred = fitted
+                    if preferred.useLineGaps(of: tiles) { aligned = try preferred.solve() }
+                }
+                if aligned == nil { aligned = try fitted.solve() }
+            }
             if let aligned {
                 result = aligned
-                notes.append("This decoration follows a common projection. It can differ from the arrows on your source tiles.")
+                notes.append("The source arrows guide this decoration. Other finite completions may exist.")
             } else if let exact = try solver.solve() {
                 result = exact
-                if guided {
-                    notes.append("A local decoration fits, but some projected arrows differ.")
-                } else if solver.madeChoice {
-                    notes.append("Showing one locally matching decoration. Others may fit.")
-                }
+                warn("The preview fits locally. The converter could not preserve all source arrows.")
             } else if !strict {
                 result = solver.allowBreaks()
                 let board = Patch(result)
                 let e = board.mismatchedEdges.count, v = board.mismatchedVertices.count
-                notes.append("Defect mode left \(e) mismatched edge\(e == 1 ? "" : "s") and \(v) broken corner\(v == 1 ? "" : "s"). A better fit may exist.")
+                warn("Defect mode left \(e) mismatched edge\(e == 1 ? "" : "s") and \(v) broken corner\(v == 1 ? "" : "s"). A better fit may exist.")
             } else {
                 throw Failure("No matching red and blue patterns fit these faces. Try Defect mode to inspect the breaks.")
             }
@@ -96,11 +116,66 @@ public enum BoyleConversion {
                 let extra = back.tiles.filter { $0.kind == .dodecRhomb }.count
                           - tiles.filter { $0.kind == .dodecRhomb }.count
                 if extra > 0 {
-                    notes.append("Converting back would add \(extra) rhomb\(extra == 1 ? "" : "s") at gaps with all four vertices present.")
+                    warn("Converting back would add \(extra) rhomb\(extra == 1 ? "" : "s") at gaps with all four vertices present.")
                 }
             }
         }
-        return Result(tiles: result, note: notes.isEmpty ? nil : notes.joined(separator: " "))
+        // Check relative placement even if a marking warning already
+        // precludes a verified return trip.
+        var move = Vertex.zero(order: family.order)
+        if family == .socolar {
+            let vertices = ShieldMap.triangleOrder(tiles)
+            move = ShieldMap.triangleCenter(result[0]) - vertices[0]
+            if zip(vertices, result).contains(where: { ShieldMap.triangleCenter($1) - $0 != move }) {
+                warn("The F4 lattice requires different shifts for disconnected patches. Their relative positions would change slightly.")
+            }
+        }
+        if checkReturn, warnings.isEmpty, let problem = try roundTripWarning(tiles, via: result, move: move, strict: strict) {
+            warn(problem)
+        }
+        let details = warnings + notes
+        return Result(tiles: result, note: details.isEmpty ? nil : details.joined(separator: " "),
+                      warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
+    }
+
+    /// Compare at the same lattice positions after undoing the known
+    /// board shift. A count or an unmarked footprint misses changed bars.
+    private static func roundTripWarning(_ source: [Tile], via: [Tile], move: Vertex, strict: Bool) throws -> String? {
+        let returned: [Tile]
+        do {
+            let back = try convert(via, strict: strict, checkReturn: false)
+            if let warning = back.warning { return "The return trip is uncertain. " + warning }
+            returned = back.tiles
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return "Could not verify the return trip. \(error.localizedDescription)"
+        }
+        if source[0].kind.family.isBoyle {
+            let lost = Set(source).subtracting(returned).count
+            guard lost > 0 || source.count != returned.count else { return nil }
+            // A locally legal second decoration can still lose one of the
+            // original red/blue patterns or a choice of face at the rim.
+            let impact = lost == 0 ? "add extra pieces" : "change or omit \(lost) of \(source.count) pieces"
+            return "Converting back would \(impact). Check both red and blue markings in the original patch."
+        }
+        var back = [Tile: Tile]()
+        for tile in returned { back[tile.matchingPose] = tile }
+        var missing = 0, changed = 0
+        for tile in source {
+            try Task.checkCancellation()
+            let expected = tile.translated(by: move)
+            guard let actual = back.removeValue(forKey: expected.matchingPose) else {
+                missing += 1
+                continue
+            }
+            if !AmmannGrid.sameMarkedTile(expected, actual) { changed += 1 }
+        }
+        if missing > 0 || !back.isEmpty {
+            return "Converting back would omit \(missing) and add \(back.count) tiles. The boundary or a hole would change."
+        }
+        guard changed > 0 else { return nil }
+        return "Converting back would change Ammann lines or arrows on \(changed) of \(source.count) tiles."
     }
 
     /// Restoring corners or adding complete vertex pieces can cause collisions
@@ -108,6 +183,7 @@ public enum BoyleConversion {
     private static func checkGeometry(_ tiles: [Tile]) throws {
         var cells = [SIMD2<Int>: [(Tile, CGPoint)]]()
         for tile in tiles {
+            try Task.checkCancellation()
             guard tile.origin.coefficients.allSatisfy({ $0.magnitude <= 1 << 48 }) else {
                 throw Failure("The coordinates exceed the supported range.")
             }
@@ -188,7 +264,6 @@ private struct Decorations {
     private let graph: [[Arc]]
     private var domains: [UInt32]
     private var trail = [(id: Int, old: UInt32)]()
-    private(set) var madeChoice = false
 
     init(_ pieces: [Tile]) {
         let poses = pieces.map { Decoration.choices[$0.kind]! }
@@ -225,15 +300,18 @@ private struct Decorations {
         domains = poses.map { (1 << $0.count) - 1 }
     }
 
-    /// Prefer a common projection when a finite patch admits several
-    /// markings. Leave unfitted components unconstrained. The usual seam
-    /// propagation and the two independent line checks still run afterward.
+    /// A hub can encode only one key. Conflicting keys must never be
+    /// resolved by whichever source tile happened to come last.
     mutating func useArrows(of source: [Tile], grid: AmmannGrid) -> Bool {
-        var keys = [Vertex: Int]()
+        var keys = [Vertex: OriginalArrow]()
         for (i, tile) in source.enumerated() {
             let arrows = grid.decorations[i].arrows
-            guard !arrows.isEmpty else { continue }
-            for (v, a) in zip(tile.vertices, arrows) { keys[v] = a.vertexDirection }
+            guard arrows.count == tile.vertices.count else { return false }
+            for (v, a) in zip(tile.vertices, arrows) {
+                if let prior = keys[v],
+                   prior.vertexDirection != a.vertexDirection || prior.socolarKey != a.socolarKey { return false }
+                keys[v] = a
+            }
             if tile.kind.family == .octagonal {
                 let expected = arrows.map { 2 * $0.edgeSign }
                 for (j, pose) in choices[i].enumerated() {
@@ -246,26 +324,40 @@ private struct Decorations {
         guard !keys.isEmpty else { return false }
         if source[0].kind.family == .octagonal {
             for i in source.count..<pieces.count {
-                guard let ray = keys[pieces[i].origin] else { continue }
+                guard let ray = keys[pieces[i].origin]?.vertexDirection else { continue }
                 domains[i] = 1 << modulo(ray/2 - 2, 8)
             }
         } else {
-            // The Socolar key points to the sink of a triangle's three
-            // long arrows. The similarity turns that ray by +15 degrees.
+            // Pose marks are indexed from the unrotated piece's first
+            // corner. Keep both the sink and the order of the other tips.
             for (i, v) in ShieldMap.triangleOrder(source).enumerated() {
-                guard let ray = keys[v] else { continue }
-                let first = pieces[i].turn + 1
-                guard let corner = (0..<3).first(where: { (2*(first + 4*$0) + 23) % 24 == ray }) else {
-                    return false
-                }
+                guard let expected = keys[v], let rotation = expected.socolarKey else { return false }
                 for (j, pose) in choices[i].enumerated() {
-                    if pose.marks[3*corner].tag > 0 || pose.marks[(3*corner+6)%9].tag < 0 {
+                    let key = ConversionArrows.triangleKey(pose.marks, turn: pieces[i].turn)
+                    if key?.sink != expected.vertexDirection || key?.rotation != rotation {
                         domains[i] &= ~(1 << j)
                     }
                 }
             }
         }
         return !domains.contains(0)
+    }
+
+    /// ShieldMap emits all dual triangles followed by the non-rhomb
+    /// centers in source order. This preference applies only to proposals.
+    /// The ordinary solver and the independent return check remain available.
+    mutating func useLineGaps(of source: [Tile]) -> Bool {
+        var index = ShieldMap.triangleOrder(source).count
+        for tile in source where tile.kind != .dodecRhomb {
+            for (j, pose) in choices[index].enumerated() where domains[index] & (1 << j) != 0 {
+                if !ConversionLines.preservesGaps(of: tile, on: pose.apply(to: pieces[index])) {
+                    domains[index] &= ~(1 << j)
+                }
+            }
+            if domains[index] == 0 { return false }
+            index += 1
+        }
+        return true
     }
 
     /// Propagate changes until every remaining pose has support on every seam.
@@ -300,12 +392,24 @@ private struct Decorations {
     mutating func solve() throws -> [Tile]? {
         var stack = [(id: Int, mark: Int, options: UInt32)]()
         var viable = propagate(Array(pieces.indices))
+        // Rebuilding a patch can enumerate the same faces in a different
+        // order. Break equal-domain ties by exact centroid, independently
+        // of that order and of the chosen starting corner. All parent
+        // polygons have 3, 4 or 6 sides, so 12 times the center is integral.
+        let order = domains.indices.filter { domains[$0].nonzeroBitCount > 1 }.map { i in
+            let piece = pieces[i]
+            let corners = piece.parentVertices
+            let sum = corners.isEmpty ? piece.origin : corners.reduce(Vertex.zero(order: piece.origin.order), +)
+            let factor = 12 / max(corners.count, 1)
+            return (i, sum.coefficients.map { $0 * factor })
+        }.sorted { $0.1.lexicographicallyPrecedes($1.1) }.map { $0.0 }
         var remaining = max(10_000, pieces.count * 12)
         while true {
+            try Task.checkCancellation()
             if viable {
                 var next: Int?
                 var width = Int.max
-                for i in domains.indices {
+                for i in order {
                     let n = domains[i].nonzeroBitCount
                     if n > 1 && n < width {
                         next = i
@@ -314,7 +418,6 @@ private struct Decorations {
                     }
                 }
                 if let i = next {
-                    madeChoice = true
                     stack.append((i, trail.count, domains[i]))
                 } else {
                     let tiles = pieces.indices.map { i in

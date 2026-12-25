@@ -1,7 +1,7 @@
 import Foundation
 
-/// The two pure projection tilings use a common internal-space shift for
-/// the whole patch. Stampfli's square–triangle rule uses a wheel per vertex.
+/// Local marked substitutions for Ammann–Beenker and Socolar.
+/// Stampfli's square–triangle rule uses a wheel per vertex.
 public enum OtherTilings {
     private struct Failure: LocalizedError {
         let errorDescription: String?
@@ -29,6 +29,13 @@ public enum OtherTilings {
     }
 
     public static func inflate(_ tiles: [Tile]) throws -> [Tile] {
+        let preview = try inflationPreview(tiles)
+        if let warning = preview.warning { throw Failure(warning) }
+        return preview.tiles
+    }
+
+    /// Use only the marked local rules. Leave the exterior incomplete.
+    public static func inflationPreview(_ tiles: [Tile]) throws -> (tiles: [Tile], warning: String?) {
         guard let family = tiles.first?.kind.family, !family.isPenrose,
               tiles.allSatisfy({ $0.kind.family == family }) else {
             throw Failure("Choose one 8-fold or 12-fold patch.")
@@ -37,24 +44,50 @@ public enum OtherTilings {
         guard tiles.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) else {
             throw Failure("The coordinates exceed the supported range.")
         }
-        var result: [Tile]
+        let result: [Tile]
         if family == .squareTriangle {
-            result = stampfli(tiles)
+            result = try completeWheels(tiles)
         } else {
-            guard let cut = Cut.fitting(tiles) else {
-                throw Failure("This patch does not fit a single projection window. Try a smaller connected patch.")
+            let ordered = ordered(tiles)
+            try checkMarks(ordered)
+            result = try family == .octagonal
+                ? OctagonalSubstitution.inflate(ordered)
+                : SocolarSubstitution.inflate(ordered)
+            try checkMarks(result)
+        }
+        guard result.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) else {
+            throw Failure("The transformed coordinates exceed the supported range.")
+        }
+        return (result, nil)
+    }
+
+    // Reject disagreements even at a point. No parent gets priority.
+    private static func checkMarks(_ tiles: [Tile]) throws {
+        var vertices = [Vertex: OriginalArrow]()
+        var signs = [Edge: Int]()
+        for tile in tiles {
+            try Task.checkCancellation()
+            let arrows = AmmannGrid(placed: [tile]).decorations[0].arrows
+            let edges = tile.edges
+            guard edges.count == arrows.count else {
+                throw Failure("Missing markings. Inflation stopped without changing the board.")
             }
-            var child = cut.inflated
-            var seen = Set<Tile>()
-            result = try tiles.flatMap { tile -> [Tile] in
-                try Task.checkCancellation()
-                let sides = tile.edges.map { Edge(a: scaled($0.a), b: scaled($0.b), tag: 0, direction: $0.direction) }
-                return try child.flood(from: sides[0].a) { candidate in
-                    let other = candidate.edges
-                    return !separated(sides, other) && !separated(other, sides)
-                }.filter { seen.insert($0).inserted }
+            for (edge, arrow) in zip(edges, arrows) {
+                if let old = vertices[edge.a], old.vertexDirection != arrow.vertexDirection ||
+                    old.socolarKey != arrow.socolarKey {
+                    throw Failure("The tiles disagree on a shared vertex key. Inflation stopped to preserve that defect.")
+                }
+                if let sign = signs[edge.reversed], sign != -arrow.edgeSign {
+                    throw Failure("The tiles disagree on a shared edge arrow. Inflation stopped to preserve that defect.")
+                }
+                vertices[edge.a] = arrow
+                signs[edge] = arrow.edgeSign
             }
         }
+    }
+
+    private static func completeWheels(_ tiles: [Tile]) throws -> [Tile] {
+        var result = stampfli(tiles)
         // Completing the outermost children can seal a one-tile notch
         // just outside the scaled boundary. Include that face if the
         // input was hole-free and the entire oriented rim agrees.
@@ -64,7 +97,7 @@ public enum OtherTilings {
             for hole in HoleSolver.holes(in: result) where hole.edges.count <= 6 {
                 try Task.checkCancellation()
                 let side = hole.edges[0].reversed
-                let kinds = Kind.allCases.filter { $0.family == family }
+                let kinds = Kind.allCases.filter { $0.family == .squareTriangle }
                 let rim = Set(hole.edges)
                 if let cap = kinds.lazy.flatMap({ board.placements(on: side, kind: $0, strict: true) })
                     .first(where: { Set($0.edges) == rim }) {
@@ -72,21 +105,22 @@ public enum OtherTilings {
                 }
             }
         }
-        guard result.allSatisfy({ $0.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 } }) else {
-            throw Failure("The transformed coordinates exceed the supported range.")
-        }
         return result
     }
 
-    // Each child with positive-area intersection is included as a whole.
-    private static func separated(_ a: [Edge], _ b: [Edge]) -> Bool {
-        a.contains { side in
-            b.allSatisfy { ($0.a - side.a).side(of: side.direction) <= 0 }
-        }
+    static func ordered(_ tiles: [Tile]) -> [Tile] {
+        tiles.map { ($0, $0.matchingPose) }.sorted { lhs, rhs in
+            let a = lhs.1, b = rhs.1
+            if a.origin != b.origin {
+                return a.origin.coefficients.lexicographicallyPrecedes(b.origin.coefficients)
+            }
+            if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }
+            return a.turn < b.turn
+        }.map(\.0)
     }
 
     /// Exact multiplication by 1 + ζ + ζ⁻¹ or 2 + ζ + ζ⁻¹ respectively.
-    private static func scaled(_ v: Vertex) -> Vertex {
+    static func scaled(_ v: Vertex) -> Vertex {
         let q = v.coefficients
         let (a,b,c,d) = (q[0],q[1],q[2],q[3])
         if v.order == 8 {
@@ -125,12 +159,15 @@ public enum OtherTilings {
         return children
     }
 
-    // Fit each free polygon once at turn zero. Refitting after a rotation
-    // can choose a different valid window, especially for a lone hexagon.
+    // The five original free-tile motifs, frozen at their 0.9.4
+    // registrations. A new tile never needs a projection fit.
     private static let isolatedCuts: [Kind: Cut] = [
-        Kind.octSquare, .octRhomb, .dodecSquare, .dodecRhomb, .hexagon
-    ].reduce(into: [:]) { $0[$1] = Cut.fitting([Tile($1)]) }
-
+        .octSquare: Cut(origin: .zero(order: 8), phase: Point(-0.5234313182657928, 0.4442580665491519), m: 1, n: 1),
+        .octRhomb: Cut(origin: .zero(order: 8), phase: .zero, m: 1, n: 1),
+        .dodecSquare: Cut(origin: .zero(order: 12), phase: .zero, m: 1, n: 2),
+        .dodecRhomb: Cut(origin: .zero(order: 12), phase: .zero, m: 1, n: 1),
+        .hexagon: Cut(origin: .zero(order: 12), phase: Point(-0.4159709557709163, 0.7076396505093318), m: 1, n: 1)
+    ]
     /// Keep the inflation and drawing conventions for the two embeddings
     /// and the two Socolar residues in one place.
     static func gridPhase(_ tiles: [Tile], legacySingle: Bool = false) -> (origin: Vertex, x: CGFloat, y: CGFloat, m: Int, n: Int)? {
@@ -149,18 +186,28 @@ public enum OtherTilings {
             }
             return (tile.origin, r.x * p.x - r.y * p.y, r.y * p.x + r.x * p.y, m, n)
         }
-        // Connected pieces share a fit independent of the starting corner.
+        // Preserve the historical anchor convention for examples and
+        // unregistered legacy files. Never run this on a placed patch.
         guard !tiles.isEmpty, let cut = Cut.fitting(tiles) else { return nil }
         return (cut.origin, CGFloat(cut.phase.x), CGFloat(cut.phase.y), cut.m, cut.n)
     }
 
-    private typealias Point = SIMD2<Double>
+    /// Reuse the projection windows when recovering a decoration on a
+    /// single face. Vertices are relative to its first corner.
+    static func visitWindows(_ ring: [Vertex], m: Int, n: Int,
+                             _ visit: (Int, Double) -> Bool) -> Bool {
+        guard let first = ring.first else { return false }
+        let cut = Cut(origin: first, phase: .zero, m: m, n: n)
+        return ring.allSatisfy { cut.constraints($0, test: visit) }
+    }
+
+    typealias Point = SIMD2<Double>
     private static func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x + a.y * b.y }
 
     /// Ammann–Beenker has a single octagonal window. Socolar has four
     /// windows indexed by two nonzero residues mod 3. See Keskiner & Oktel,
     /// Phys. Rev. B 106, 064207 (2022), Section II.
-    private struct Cut {
+    struct Cut {
         let origin: Vertex
         let phase: Point
         let m, n: Int
