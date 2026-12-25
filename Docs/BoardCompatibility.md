@@ -16,6 +16,12 @@ Each tab saves a workspace in the existing JSON format. The tab order, file path
 
 The local session imports the previous autosave once and leaves the original intact. On relaunch, clean file tabs reload from disk. Unsaved changes take priority. If a file is missing or unreadable, the last local copy opens with an unsaved indicator.
 
+## Penrose 0.9.2
+
+The two F4 vertex names in format 3 now load as opposite faces of a single tile. Penrose still writes both names so older versions can recover the correct face.
+
+Socolar squares use the existing turn field for all twelve orientations. Earlier versions can discard the extra marking orientation when saving again. A conversion replaces the destination board in the current tab. Duplicate the tab first to keep both original boards.
+
 ## Proposal for review
 
 Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.
