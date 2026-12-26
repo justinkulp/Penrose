@@ -140,7 +140,7 @@ extension GeometryTests {
                 expect(Set(Patch(fill).boundary) == Set(gaps[0].edges))
                 expect(HoleSolver.holes(in: board + fill).isEmpty)
             case .impossible: expect(!fillable.contains(signs))
-            case .inconclusive: expect(false)
+            case .ambiguous, .inconclusive: expect(false)
             }
         }
     }

@@ -46,7 +46,11 @@ public enum OtherTilings {
         }
         let result: [Tile]
         if family == .squareTriangle {
-            result = try completeWheels(tiles)
+            // An exterior notch can become a hole. Leave it for Find fill.
+            // No other component can influence this union of local wheels.
+            try Task.checkCancellation()
+            result = stampfli(tiles)
+            try Task.checkCancellation()
         } else {
             let ordered = ordered(tiles)
             try checkMarks(ordered)
@@ -73,8 +77,7 @@ public enum OtherTilings {
                 throw Failure("Missing markings. Inflation stopped without changing the board.")
             }
             for (edge, arrow) in zip(edges, arrows) {
-                if let old = vertices[edge.a], old.vertexDirection != arrow.vertexDirection ||
-                    old.socolarKey != arrow.socolarKey {
+                if let old = vertices[edge.a], !old.sharesVertexKey(with: arrow) {
                     throw Failure("The tiles disagree on a shared vertex key. Inflation stopped to preserve that defect.")
                 }
                 if let sign = signs[edge.reversed], sign != -arrow.edgeSign {
@@ -84,28 +87,6 @@ public enum OtherTilings {
                 signs[edge] = arrow.edgeSign
             }
         }
-    }
-
-    private static func completeWheels(_ tiles: [Tile]) throws -> [Tile] {
-        var result = stampfli(tiles)
-        // Completing the outermost children can seal a one-tile notch
-        // just outside the scaled boundary. Include that face if the
-        // input was hole-free and the entire oriented rim agrees.
-        try Task.checkCancellation()
-        if HoleSolver.holes(in: tiles).isEmpty {
-            let board = Patch(result)
-            for hole in HoleSolver.holes(in: result) where hole.edges.count <= 6 {
-                try Task.checkCancellation()
-                let side = hole.edges[0].reversed
-                let kinds = Kind.allCases.filter { $0.family == .squareTriangle }
-                let rim = Set(hole.edges)
-                if let cap = kinds.lazy.flatMap({ board.placements(on: side, kind: $0, strict: true) })
-                    .first(where: { Set($0.edges) == rim }) {
-                    result.append(cap)
-                }
-            }
-        }
-        return result
     }
 
     static func ordered(_ tiles: [Tile]) -> [Tile] {

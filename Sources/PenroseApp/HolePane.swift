@@ -8,7 +8,8 @@ struct HolePane: View {
     @State private var revision = 0
     @State private var index = 0
     @State private var answer: FillResult?
-    @State private var busy = false
+    @State private var worker: Task<FillResult, Never>?
+    private var busy: Bool { worker != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -41,15 +42,18 @@ struct HolePane: View {
                     let marked = studio.family.hasA1Markings
                     switch answer {
                     case .filled(let fill):
-                        Text((marked ? "Unique marked fill" : "Local fill found") + "  ·  \(fill.count) " + (fill.count == 1 ? "tile" : "tiles"))
+                        Text((marked ? "Unique marked fill" : "Unique fill") + "  ·  \(fill.count) " + (fill.count == 1 ? "tile" : "tiles"))
                             .foregroundStyle(Color.pine)
+                    case .ambiguous:
+                        Text("Several strict fillings fit this rim. The hole stays open so you can choose tiles manually.")
+                            .foregroundStyle(Color.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
                     case .impossible:
                         Text(marked ? "No filling matches the fixed arrows, keys, A1 lines and vertex stars."
                                     : "No strict filling exists with this rim fixed.")
                             .foregroundStyle(Color.warning)
                     case .inconclusive:
-                        Text(marked ? "A unique marked filling could not be verified. The hole may have several solutions, contain an island or exceed the search limits."
-                                    : "Unresolved. The hole contains an island or exceeds the search limits.")
+                        Text("The search could not establish a unique filling. The hole may contain an island or exceed the search limits.")
                             .foregroundStyle(Color.quiet)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -82,6 +86,7 @@ struct HolePane: View {
             holes = HoleSolver.holes(in: studio.tiles)
         }
         .onChange(of: studio.boardRevision) { _, _ in dismiss() }
+        .onDisappear { worker?.cancel(); worker = nil }
     }
 
     private var close: some View {
@@ -91,11 +96,15 @@ struct HolePane: View {
     private func select(_ value: Int) { index = value; answer = nil }
 
     private func solve(_ hole: Hole) {
-        busy = true
+        guard !busy, studio.boardRevision == revision else { return }
         let board = studio.tiles
+        let search = Task.detached(priority: .userInitiated) { hole.solve(against: board) }
+        worker = search
         Task {
-            answer = await Task.detached(priority: .userInitiated) { hole.solve(against: board) }.value
-            busy = false
+            let result = await search.value
+            guard !search.isCancelled, studio.boardRevision == revision else { return }
+            answer = result
+            worker = nil
         }
     }
 

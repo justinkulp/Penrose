@@ -161,10 +161,26 @@ extension GeometryTests {
         let footprints = Set(singles.values.map(\.matchingPose))
         expect(singles.count == 24 && footprints.count == 18)
         let first = BoundaryAnalysis(board)
-        expect(first.canPlace && first.moves.count == 3 && first.moves.allSatisfy { $0.kind == .dodecRhomb })
-        let extended = try OtherTilings.inflate(board + first.moves)
-        let added = try first.moves.flatMap { try OtherTilings.inflate([$0]) }
-        expect(Set(extended) == Set(children + added), test: "Unique fills preserve previously determined children")
+        // Three exposed rhombs were forced only because the registration
+        // table could express just one of the three permitted acute keys.
+        // Each of the three assignments has its own compatible inflation.
+        var lostChoices = 0
+        for edge in patch.boundary {
+            let fits = kinds.flatMap { patch.placements(on: edge, kind: $0, strict: true) }
+            guard fits.filter(\.hasA1Registration).count == 1 else { continue }
+            lostChoices += 1
+            expect(fits.count == 3 && fits.allSatisfy { $0.kind == .dodecRhomb })
+            expect(Set(fits.map(\.matchingPose)).count == 1)
+            let signatures = AmmannGrid(placed: fits).decorations.map { $0.arrows.compactMap(\.socolarKey) }
+            expect(Set(signatures).count == 3)
+            for choice in fits {
+                let extended = try OtherTilings.inflate(board + [choice])
+                let added = try OtherTilings.inflate([choice])
+                expect(Set(extended) == Set(children + added), test: "Compatible alternatives preserve placed children")
+            }
+        }
+        expect(lostChoices == 3)
+        expect(!first.canPlace && first.moves.isEmpty && first.blockedEdges.isEmpty)
         for input in [board, Array(board.reversed())] {
             let report = BoundaryAnalysis(input)
             expect(Set(report.moves) == Set(first.moves))

@@ -33,6 +33,7 @@ enum PatchOperation: String, Identifiable {
         let tiles: [Tile]
         var note: String?
         var warning: String?
+        var conversion: Workspace.Conversion?
 
         // A modal alert can process a completed background edit. Apply only
         // the exact output the user reviewed, even after “Use Anyway”.
@@ -43,16 +44,18 @@ enum PatchOperation: String, Identifiable {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 let inflating = destination == studio.family
-                alert.messageText = inflating ? "Use this inflation anyway?" : "Use this conversion anyway?"
-                let change = inflating
-                    ? "This replaces the current patch with the preview. Undo restores the original."
-                    : "This replaces the \(destination.title) board. The source stays available."
+                let partial = conversion?.partial == true
+                alert.messageText = partial ? "Open a partial conversion?" :
+                    (inflating ? "Use this inflation anyway?" : "Use this conversion anyway?")
+                let change = partial ? "Only the supported pieces will open in a new tab. The original tab stays unchanged." :
+                    (inflating ? "This replaces the current patch with the preview. Undo restores the original."
+                    : "This replaces the \(destination.title) board. The source stays available.")
                 alert.informativeText = warning + "\n\n" + change
                 alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
-                alert.addButton(withTitle: "Use Anyway").hasDestructiveAction = true
+                alert.addButton(withTitle: partial ? "Open Copy" : "Use Anyway").hasDestructiveAction = !partial
                 guard present(alert) == .alertSecondButtonReturn, isCurrent() else { return false }
             }
-            studio.acceptTransform(tiles, red: red, blue: blue)
+            studio.acceptTransform(tiles, red: red, blue: blue, conversion: conversion)
             return true
         }
     }
@@ -60,8 +63,16 @@ enum PatchOperation: String, Identifiable {
     func preview(_ input: [Tile], strict: Bool, steps: Int = 1) throws -> Output {
         if self == .convert, let family = input.first?.kind.family, !family.isPenrose {
             let conversion = try BoyleConversion.convert(input, strict: strict)
+            guard let target = conversion.tiles.first?.kind.family else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let missing = Set(conversion.omitted)
+            let record = Workspace.Conversion(source: family, target: target,
+                omitted: input.indices.filter { missing.contains(input[$0]) },
+                shift: conversion.shift, partial: conversion.warning != nil)
             return Output(tiles: conversion.tiles, note: conversion.warning == nil ? conversion.note : nil,
-                          warning: conversion.warning)
+                          warning: conversion.warning == nil ? nil : conversion.note ?? conversion.warning,
+                          conversion: record)
         }
         let operation: TilingTransform
         switch self {
@@ -97,8 +108,9 @@ enum PatchOperation: String, Identifiable {
         }
 
         try Task.checkCancellation()
-        let before = PatchStatistics(input, patch: Patch(input)).holes
-        let after = PatchStatistics(tiles, patch: Patch(tiles)).holes
+        let start = PatchStatistics(input, patch: Patch(input))
+        let end = PatchStatistics(tiles, patch: Patch(tiles))
+        let before = start.holes, after = end.holes
         if before != after {
             warnings.append("This conversion changes the number of holes from \(before) to \(after).")
         } else if before > 0 && !extra.isEmpty {
@@ -124,6 +136,11 @@ enum PatchOperation: String, Identifiable {
                 message = "Converting back would add \(added)."
             }
             if warnings.isEmpty { output.note = message } else { warnings.append(message) }
+        }
+        let beforeComponents = start.components, afterComponents = end.components
+        if beforeComponents != afterComponents {
+            let message = "Connected regions change from \(beforeComponents) to \(afterComponents), counting contacts at a single vertex."
+            output.note = [output.note, message].compactMap { $0 }.joined(separator: " ")
         }
         if !warnings.isEmpty { output.warning = warnings.joined(separator: " ") }
         return output
@@ -162,6 +179,11 @@ struct PatchActions: View {
             if studio.family == .kites {
                 Button { studio.operation = .scaled } label: {
                     Label("Convert to rhombs (×φ)…", systemImage: "diamond")
+                }
+            }
+            if let record = studio.document.currentConversion, studio.family == record.target {
+                Button { studio.switchTo(record.source) } label: {
+                    Label("Show preserved source", systemImage: "arrow.uturn.backward")
                 }
             }
             if studio.family != .squareTriangle {
@@ -208,10 +230,14 @@ struct TransformSheet: View {
     @State private var showInflationMarks = true
 
     struct Request: Equatable {
+        let tab: UUID
+        let family: Family
         let steps, boardRevision: Int
         let strict: Bool
 
         @MainActor init(studio: Studio, steps: Int) {
+            tab = studio.activeTabID
+            family = studio.family
             self.steps = steps
             boardRevision = studio.boardRevision
             strict = studio.document.strict
@@ -280,8 +306,13 @@ struct TransformSheet: View {
                     }
                 }.font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 if let warning = current?.output?.warning {
-                    Label(warning, systemImage: "exclamationmark.triangle")
+                    let notice = Label(warning, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    ViewThatFits(in: .vertical) {
+                        notice
+                        ScrollView { notice.frame(maxWidth: .infinity, alignment: .leading) }
+                    }.frame(maxHeight: 92, alignment: .topLeading)
                 }
                 Text(explanation).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
             }
@@ -291,7 +322,8 @@ struct TransformSheet: View {
                     .keyboardShortcut(.cancelAction)
                 if result != nil || operation == .inflate {
                     let offered = current?.output
-                    Button(operation == .inflate ? "Inflate" : "Use converted patch") {
+                    let label = offered?.conversion?.partial == true ? "Open Partial Copy…" : "Use converted patch"
+                    Button(operation == .inflate ? "Inflate" : label) {
                         guard let output = offered else { return }
                         if output.apply(to: studio, red: red, blue: blue,
                                         isCurrent: { current?.output?.id == output.id },
@@ -357,6 +389,9 @@ struct TransformSheet: View {
 
     private var explanation: String {
         if operation == .inflate {
+            if studio.family == .squareTriangle {
+                return "Inflation uses the same wheel at each vertex. The dashed outline shows the scaled patch. Use Inspect holes to check any remaining gaps separately."
+            }
             if studio.family.hasA1Markings {
                 return "Each placed tile determines its own children. The dashed line shows the enlarged patch. Gaps can remain at exposed edges and holes. Use forced moves or Find fill first to include a unique completion."
             }
@@ -367,6 +402,10 @@ struct TransformSheet: View {
             return note + "Each long side scaled by φ becomes a thick rhomb diagonal. This map changes the bar positions. It replaces the rhomb board. Undo restores it."
         }
         if !studio.family.isPenrose {
+            if let record = current?.output?.conversion, record.partial {
+                let key = record.omitted.isEmpty ? "" : "Amber marks source pieces that may be lost on return. "
+                return key + "Open a separate copy to inspect the supported tiles. The original tab and both of its boards stay unchanged."
+            }
             let dest = result?.first?.kind.family.title ?? "the destination"
             return note + "This replaces the " + dest + " board. The source stays available. Undo restores both boards."
         }
@@ -377,6 +416,7 @@ struct TransformSheet: View {
 
     private func comparison(_ result: [Tile]) -> some View {
         let before = studio.tiles
+        let omitted = current?.output?.conversion?.omitted ?? []
         let toShield = operation == .convert && studio.family == .socolar
         let fromShield = operation == .convert && studio.family == .boyleF4
         let ratio = CGFloat(sqrt((2 + sqrt(3.0)) / 3))
@@ -437,6 +477,22 @@ struct TransformSheet: View {
                         g.addPath(outline)
                         g.strokePath()
                     }
+                }
+                if !omitted.isEmpty {
+                    let path = CGMutablePath()
+                    for index in omitted where before.indices.contains(index) {
+                        path.addLines(between: before[index].vertices.map {
+                            layer == 0 ? $0.point : $0.point.applying(original)
+                        })
+                        path.closeSubpath()
+                    }
+                    g.setLineDash(phase: 0, lengths: [])
+                    g.setLineJoin(.round)
+                    g.setLineWidth(2 / (layer == 0 ? s * factor : s))
+                    g.setFillColor(NSColor.systemOrange.withAlphaComponent(0.22).cgColor)
+                    g.setStrokeColor(NSColor(srgbRed: 0.82, green: 0.38, blue: 0.02, alpha: 1).cgColor)
+                    g.addPath(path)
+                    g.drawPath(using: .fillStroke)
                 }
             }
         }

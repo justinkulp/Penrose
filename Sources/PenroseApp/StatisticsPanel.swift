@@ -13,6 +13,26 @@ struct StatisticsPanel: View {
                     row(kind.title, stats.counts[kind, default: 0].formatted())
                 }
                 Divider()
+                if let link = studio.document.currentConversion {
+                    row("Conversion", link.partial ? "Partial copy" : "Complete copy")
+                    if !link.omitted.isEmpty {
+                        row("Source pieces at risk", "\(link.omitted.count)")
+                            .help("These original pieces could not be verified on a round trip.")
+                    }
+                    if studio.family == link.target {
+                        Button("Show preserved source") { studio.switchTo(link.source) }
+                            .help("Switch boards without recalculating the original.")
+                    }
+                }
+                if let info = studio.document.migration {
+                    row("Imported from", "Format \(info.fromVersion)")
+                    let turns = studio.family == .socolar ? info.socolarRotations :
+                        (studio.family == .octagonal ? info.octagonalRotations : 0)
+                    if turns > 0 {
+                        row("Rotations used at import", "\(turns)")
+                            .help("These tiles lacked stored markings. The copy used their saved rotations.")
+                    }
+                }
                 row("Holes", stats.holes.formatted())
                     .help("Bounded empty regions, including holes containing islands")
                 row("Exposed edges", stats.exposedEdges.formatted())

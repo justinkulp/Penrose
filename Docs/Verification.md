@@ -19,10 +19,10 @@ bash Scripts/build.sh
 | Selection and clipboard | Copy, cut, paste, move, rotate, inspect and undo a marked group. Compare all tiles after accepted and rejected drops. |
 | Markings and appearance | Check arrows, broken seams, the original overlays and both Boyle layers. Display settings must leave stored tiles and legality untouched. |
 | Boundary hints | Check local, extended and exterior modes. Withhold conflicting candidates and numerically indeterminate rounds. Distinguish a precision warning from a mathematical contradiction. |
-| Auto Complete | Append compatible rounds only. Undo the initiating placement and cascade together. Cancel on a stale revision. |
+| Auto Complete | Check all new contacts, including shared keys between proposals. Withhold a conflicting batch. Undo the initiating placement and cascade together. Cancel on a stale revision. |
 | Holes, decapods and worms | Check simple rims, point contacts, fill refusal and protected cores. `--all-decapods` covers one exterior round on every 10-bit word at worm length 2. |
-| Conversions | Check arrows, endpoints, both Boyle patterns, orientation and one common translation. Test the separate ×φ map. Confirm lost data or altered holes. See [conversion checks](ConversionChecks.md). |
-| Inflation | Reverse the stored patch without re-registering it. Check all 58 registered neighbor pairs, marked seams, translations, singular keys and missing common phases. Test each step and the complete batch, Cancel, stale previews and Undo. |
+| Conversions | Check arrows, complete keys, endpoints, both Boyle patterns and one common translation. Test the separate ×φ map. Confirm a partial Boyle conversion opens a copy and preserves both original boards. See [conversion checks](ConversionChecks.md). |
+| Inflation | Reverse the stored patch without re-registering it. Check registered neighbor pairs, all 308 single-face Socolar assignments, marked seams, translations and components without a common phase. Test each step and the complete batch, Cancel, stale previews and Undo. |
 | Independent coverage | `--coverage` clips triangles on all five supported families. Compare areas to 10⁻⁹. For each Socolar step, the test supplements the cover only at prescribed cuts on exposed sides, using virtual unit squares. These never enter a board. No allowance is made for missing interior faces. |
 | Files and workspaces | Check switching, duplicate tabs, undo, reopen, legacy migration and malformed data. Compare saved tile registrations after another neighbor edit. |
 | Statistics, preferences and controls | Exercise counts, holes, area, defects, palettes, seasonal defaults, lifetime opt-out and 315 shortcut pairs. |
@@ -34,8 +34,8 @@ The extended UI run covers 251 poses on 20 boards, 216 PDF/SVG figures, 648 fram
 ## Witnesses worth keeping
 
 - **Marked filling.** Delete the square at (1,1,−1,−1), turn 0, in the Ammann–Beenker sample or (0,0,−1,0), turn 2, in Socolar. Both forced moves and hole filling must restore the same physical markings up to cyclic vertex numbering. Compare all 440 or 1,155 marked children after restoration. Changing a Socolar key at a point contact can block the fill even if the visible bars and the old sink coincide.
-- **Exposed edges.** The Socolar sample has 24 edges with a single geometric fit, representing 18 footprints. Each permits several markings. Three other edges each have one marked solution. The square based at (3,4,0,−2), turn 5, admits two different keys. Extending by either choice preserves the original children. The original inflation includes none of the disputed children.
-
+- **Exposed edges.** The Socolar sample has 24 edges with a single geometric fit, representing 18 footprints. Each permits several markings. Three exposed rhombs that looked forced with the old registration table each admit three keys. The expanded test finds no forced or blocked edges in this sample. Adding any one compatible rhomb leaves the original marked children intact.
+- **Ambiguous filling.** Two orientations of the 18-tile Stampfli wheel fit the same dodecagonal rim. Verify that Find fill reports multiple solutions in either input order. On all five supported boards, a search limit must leave the gap open without claiming impossibility.
 - **Placement.** In the original drag path, a return to the same point could turn the coordinate 1 into approximately 0.999995623. Test exact lattice identity, including the Undo stack.
 - **Conversions.** Removing a thin rhomb, a kite or a dart can leave the same target patch as the unpunctured input. Compare hole counts and inner rims even when the target is locally legal.
 - **Order.** Register two octagonal squares at 0 and (0,0,−1,0) once, then reverse the array. The former two results each had 17 children and disagreed on seven footprints. For a Socolar square at 0 and hexagon at (1,1,0,−1) turned once, eight of 54 differed.
@@ -47,10 +47,20 @@ The extended UI run covers 251 poses on 20 boards, 216 PDF/SVG figures, 648 fram
 Use the union of [Socolar (1989), Fig. 1(b,c)](https://doi.org/10.1103/PhysRevB.39.10519) replacements for 8 and 12 folds. His deflation followed by uniform rescaling is the app’s Inflate. Compare duplicate children including their markings. A disagreement stops the operation. The app leaves the exterior as drawn. Some boundary notches can become enclosed. The preview asks before accepting a change in hole count.
 
 - The eightfold square gives 9 children and the rhomb gives 7. [Tatham, §7.2 and Fig. 39](https://arxiv.org/pdf/2512.16595#page=45) gives the same 8 square and 8 rhomb states up to relabeling. The whole-square convention here includes all four rim squares and merges identical copies.
-- The twelvefold square, rhomb and hexagon give 9, 13 and 34 children respectively. The regression checks twice the center and both arms of each of the 56 orientation arrows. [Koga (2021), Fig. 2](https://www.jstage.jst.go.jp/article/matertrans/62/3/62_MT-MB2020003/_html/-char/en) agrees on these and draws additional exterior squares. For the complete vertex keys, keep 5, 3 and 5 refinements of each hand respectively. The reference key at rotation zero has the counterclockwise radial word 0−0+0+0+0−0− starting at +x. Each character describes constant, increasing or decreasing radius over a 30° sector.
-- Markings are decoded tile by tile. The tables use fixed interior representatives for serialization in the existing A1 format. Every child is selected by a discrete rule. Neither the floating-point value of a common shift nor a new fit chooses the children. The app continues to show the refined Boyle–Steinhardt A1 bars. Socolar’s separate primary and secondary bar overlays are outside this implementation.
+- The twelvefold square, rhomb and hexagon give 9, 13 and 34 children respectively. Penrose uses two directed layouts per shape. [Koga (2021), Fig. 2](https://www.jstage.jst.go.jp/article/matertrans/62/3/62_MT-MB2020003/_html/-char/en) also draws exterior squares. Penrose leaves those to neighboring substitutions.
+- Stampfli inflation uses the same 18-tile wheel at each enlarged vertex and the pieces contributed by each parent. The sample leaves six triangular gaps. Check the union for two steps with a distant component, both with and without a hole. Filling any remaining gap is a separate edit.
 
-The debug suite compares local results against a projection independently. In particular, two widely separated components must still inflate to the union of their individual results when no common window exists.
+### Full Socolar keys
+
+The [Fig. 5](https://doi.org/10.1103/PhysRevB.39.10519) key at rotation zero reads `0−0+0+0+0−0−` counterclockwise from +x in 30° sectors. Each corner contributes part of this word. Every tile meeting a vertex must agree on the full rotation, even at a point contact. Equal visible sectors or A1 lines can hide different full keys.
+
+- For each hand there are 81 square, 9 rhomb and 64 hexagon assignments compatible with the individual corner sectors. Of the resulting 308 formal assignments, 26 use the earlier registrations. The remaining 282 store the directed face and corner keys explicitly. These counts describe single faces before checking neighbors or F4 compatibility.
+- At the enlarged vertex λv, retain the original key at v. For nearby child vertices, intersect the rotations allowed by the children’s sectors. For a child’s three consecutive signed sectors, the middle sign comes from the parent key at that same angle. Each of the six layouts has a fixed A1 template.
+- Test all 308 assignments for serialization, inherited keys and compatible child contacts. Compare the marked union from separate substitutions with the whole-patch computation. Never add children of an absent parent to complete the rim.
+
+### Independent projection checks
+
+Projection provides an independent diagnostic in the debug suite. It never chooses a child or changes a marking. In particular, two widely separated components must still inflate to the union of their individual results when no common window exists.
 
 | Family | Physical scale λ | Internal scale μ | Additional data |
 | --- | --- | --- | --- |
@@ -61,12 +71,12 @@ For the Socolar example take the 12 tiles with centers satisfying ‖x‖ < 2. W
 
 The projection and decoration checks use floating-point arithmetic. Their scope is the specified patch and model. See [Boyle and Steinhardt, §IV B–C](https://arxiv.org/pdf/1608.08215#page=11) for refinement, [Gähler, §3](https://www.math.uni-bielefeld.de/~gaehler/papers/stlouis92.pdf#page=4) for singular octagonal decorations, [the octagonal inflation matrix, Eq. 2.6](https://arxiv.org/pdf/2308.07701#page=10) and [Keskiner and Oktel, §II](https://arxiv.org/pdf/2207.05552#page=3) for the four Socolar windows.
 
-## Other audit findings
+## Historical observations
 
-- A legacy file without fixed A1 markings needs a one-time reconstruction. Reversing the order of unregistered tiles can give a different reconstruction. This was observed on 24 of 72 Ammann–Beenker and 23 of 81 Socolar example tiles. These inputs have no saved keys. Reversing an already registered sample preserves every marked child. The migration policy remains unchanged.
-- The separate Stampfli square–triangle routine suppresses exterior caps if any component has a hole. In one probe a distant component changed the number of children near the first component from 93 to 92. This convention remains under review.
+- Earlier reconstructions of unregistered files could depend on tile order. This affected 24 of 72 Ammann–Beenker and 23 of 81 Socolar example tiles in one probe. Compare already marked boards under reordering. See [board compatibility](BoardCompatibility.md) for missing markings.
+- The earlier Stampfli routine could change one component from 93 to 92 children when another component acquired a hole. The current regression expects 92 in both cases.
 
-## Additional local audit
+### Earlier development probes
 
 These were separate probes during development. The commands above retain focused regressions.
 

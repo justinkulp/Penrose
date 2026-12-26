@@ -156,7 +156,7 @@ public struct AmmannGrid: Sendable {
         var result = tiles
         for group in components(tiles.map(\.vertices)) where group.count > 1 || legacy {
             guard let fit = OtherTilings.gridPhase(group.map { tiles[$0] }, legacySingle: legacy) else { continue }
-            for index in group where tiles[index].a1 == nil {
+            for index in group where tiles[index].a1 == nil && tiles[index].socolar == nil {
                 let delta = tiles[index].origin - fit.origin
                 let p = ArrowFit.internalPoint(delta), q = delta.coefficients
                 let m = family == .octagonal ? 1 : modulo(fit.m + q[0] - q[2], 3)
@@ -189,6 +189,7 @@ public struct AmmannGrid: Sendable {
     /// Read the registration in its current orientation without fitting
     /// any neighbors. A free motif uses the canonical isolated window.
     static func registration(of tile: Tile) -> A1Registration? {
+        guard tile.socolar == nil else { return nil }
         guard let registration = tile.a1 else {
             guard let fit = OtherTilings.gridPhase([Tile(tile.kind, turn: tile.turn)]) else { return nil }
             return A1Registration(x: fit.x, y: fit.y, m: fit.m, n: fit.n,
@@ -208,6 +209,12 @@ public struct AmmannGrid: Sendable {
     }
 
     private static func localDecoration(_ tile: Tile) -> Decoration {
+        if let face = tile.socolar {
+            let template = SocolarSubstitution.barTemplate(face.glyph, at: tile.origin, turn: tile.turn)
+            var piece = localDecoration(template)
+            piece.arrows = face.arrows(turn: tile.turn)
+            return piece
+        }
         guard tile.a1 != nil, let reg = registration(of: tile) else { return freeDecoration(tile) }
         let family = tile.kind.family, order = family.order
         let phase = CGPoint(x: reg.x, y: reg.y), m = reg.m, n = reg.n

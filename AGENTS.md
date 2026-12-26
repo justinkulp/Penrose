@@ -18,8 +18,11 @@ Do not publish, push, sign with a personal identity, or add telemetry without co
 - Hover, neighbor edits, forcing, Auto Complete and hole filling must never refit or hide existing markings. Leave a broken line visible at the seam. Preserve markings across copy, undo, save, reopen and export. Explicit layer controls change visibility only.
 - Use `matchingPose` only for geometric comparisons that ignore decorations. Preserve all 8 Ammann–Beenker and 12 Socolar turns. A rhomb half-turn can preserve every bar while changing the vertex arrows.
 - Hovering with the brush may offer alternative fits. Drag and paste must preview the held pose. Commit exactly that preview or reject the entire drop. Never substitute a legal orientation. Test single tiles and groups in Strict and Defect modes.
-- Read fixed markings with `AmmannGrid(placed:)`. Fit newly generated patches or migrate legacy boards once. With `fixedA1 == true`, missing `a1` means the tile’s own rotated motif. Test a broken seam through save, reopen and another neighbor edit. See [board compatibility](Docs/BoardCompatibility.md).
+- Read fixed markings with `AmmannGrid(placed:)`. Fit only newly generated patches. Import legacy boards as detached copies after consent. Never infer missing registrations from tile order. With `fixedA1 == true`, missing `a1` means the tile’s own rotated motif. Test a broken seam through save, reopen and another neighbor edit. See [board compatibility](Docs/BoardCompatibility.md).
 - Apply background work only to the tab, family, revision and settings it analyzed. Auto Complete may only append mutually compatible additions. Undo the cascade with its initiating placement. Test cancellation, undo and switching tabs mid-calculation.
+
+- Keep format 4 separate from earlier sessions. Test cancellation, protective Save As, relaunch and recovery with isolated defaults. Preserve all stored claims. Missing pre-fixed registrations require explicit consent and a persistent warning. Legacy export must pass exact readback.
+- Stampfli inflation uses one wheel per occupied vertex plus the local face substitutions. Keep gap filling separate. A disconnected patch or a hole elsewhere must never change a child.
 
 ## Conversions
 
@@ -27,6 +30,7 @@ Do not publish, push, sign with a personal identity, or add telemetry without co
 - Check markings in both directions for P3 ↔ P2, Ammann–Beenker ↔ Boyle’s C4 and Socolar ↔ Boyle’s F4. Include the separate φ-scaled P2 → P3 map. Equal polygons or tile counts alone cannot establish correctness.
 - Use the actual source markings. Verify the correspondence for that map and check destination seams, including both Boyle patterns even when hidden. Keep local matching, optional line extrapolation and display settings independent.
 - Preserve the source. Report ambiguous or lost boundary data. Never silently replace a defect with a fresh fit. Compare the whole board up to one translation, including disconnected components.
+- Open partial Boyle results in detached copies. Retain source occupancy and the common alignment, invalidate the record on edits to either side and test restore through Undo and save/reopen.
 - Explain uncertain conversions in a popup with Cancel as the default. Require explicit confirmation to use the exact preview. Verify that stale previews cannot apply and one Undo restores both boards.
 
 ## Inflation and forcing

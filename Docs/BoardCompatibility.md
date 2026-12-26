@@ -1,5 +1,24 @@
 # Saved boards across releases
 
+## Penrose 0.9.6 stability update
+
+Penrose saves **format 4**. This protects explicit Socolar key sectors, per-corner claims and conversion records from readers that would discard them. The workspace includes all seven boards that have been visited. Local filenames, tab history and recovery snapshots stay on the Mac.
+
+### Opening an earlier file
+
+- **Open Migrated Copy** opens an unsaved tab. **Cancel** leaves the file closed, the current tab untouched and the Recent list unchanged. Open the file again whenever you want.
+- Saved coordinates, turns, hands, registrations and conflicting marks stay in place. With `fixedA1` true, an absent `a1` means the tile’s own rotated markings. Earlier Socolar arrows can look different under the corrected convention introduced in 0.9.5.
+- If the file predates fixed markings, the alert counts unregistered Ammann–Beenker and Socolar tiles. Cancel is the default. **Use Rotations in Copy** explicitly adopts the stored turns for those tiles. Their historical arrows and lines cannot be verified. No component fit runs at import. Statistics keeps the affected counts, even after saving and reopening.
+- Use **Save Boards As…** with a new name or location. Penrose encodes and checks the whole workspace before writing. Earlier and newer formats are protected from replacement. The new file opens normally thereafter. If you need to see a historical rendering, open the untouched original in its original app version.
+
+### Earlier sessions
+
+**Later** leaves the earlier session available in **File → Import Earlier Session…** and suppresses further launch prompts. Penrose keeps the original autosave in its own storage. Unreadable tabs are identified by position. Other readable tabs can still be imported. On relaunch, a file replaced by an incompatible version leaves a detached local snapshot. Penrose backs up a damaged current session before recording the surviving tabs.
+
+### Sharing with 0.9.5
+
+**File → Export Copy for 0.9.5…** creates a new format 3 file. Penrose checks exact board and display data on readback. It refuses extended Socolar keys, conversion records or an import with unverified rotations. The import history stays in the modern workspace. Use a PDF or SVG to share a figure without converting the workspace.
+
 ## Penrose 0.8
 
 Penrose reads workspace formats 1 through 3. Opening C4 or F4 for the first time creates a version 3 workspace, even if the active board later changes back to P3. Penrose 0.7 reads versions 1 and 2. Penrose 0.8 imports the old autosave and writes to its own slot. Saving a file under a new name keeps the original available to 0.7.
@@ -28,13 +47,13 @@ Penrose 0.9.5 keeps the 0.9.4 file format and the stored registrations. Socolar 
 
 Penrose 0.9.4 retains formats 1–3. A workspace with `fixedA1` set to true stores each Ammann–Beenker and Socolar tile’s turn and, when needed, its local projection in `a1`. A tile without `a1` uses its ordinary rotated markings. Reopening the file preserves any discontinuities between tiles.
 
-Older files did not store the projected markings. When reading one, Penrose reconstructs the previous projection once per connected component and keeps that result with each tile. Where no shared projection existed, each tile gets its own visible markings. The original file stays untouched until you save.
+Some older files did not store the projected markings. When reading one, Penrose 0.9.4 and 0.9.5 reconstructed the previous projection once per connected component and keeps that result with each tile. Where no shared projection existed, each tile gets its own visible markings. The original file stays untouched until you save.
 
-Reconstruction can depend on the order of tiles in a legacy file. Inspect the keys and bars before using a reconstructed board as a scientific reference. Once the markings are fixed, reordering the tiles preserves them.
+This historical reconstruction could depend on the order of tiles in a legacy file. Inspect the keys and bars before using a reconstructed board as a scientific reference. Once the markings are fixed, reordering the tiles preserves them.
 
 Earlier app versions may discard these fields and reduce the turns on hexagons and rhombs when saving again. Penrose 0.9.3 and 0.9.4 share the same tab session. Save a separate 0.9.4 file before switching back.
 
-## Proposal for review
+## Longer-term proposal for review
 
 Record **file format** once per workspace. Record **geometry**, **matching rules** and **decoration versions** per board. One file can then keep a historical C4 patch alongside a current P3 patch. Store the exact tile data, orientations, handedness and any line phase needed to reproduce the patch. Keep color choices and seasonal appearance independent of the mathematics.
 

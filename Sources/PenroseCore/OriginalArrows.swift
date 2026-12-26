@@ -10,6 +10,14 @@ public struct OriginalArrow: Equatable, Sendable {
     /// Rotation in 30° steps of the complete Socolar vertex key in Fig. 1.20
     /// of Steurer & Deloudi. The tile shows only its angular sector.
     public let socolarKey: Int?
+
+    /// Socolar's key is the complete radial word. A native point contact
+    /// can have that same word even when the F4 spokes disagree. The dual
+    /// sink is checked separately when a common F4 triangle is required.
+    public func sharesVertexKey(with other: OriginalArrow) -> Bool {
+        if socolarKey != nil || other.socolarKey != nil { return socolarKey == other.socolarKey }
+        return vertexDirection == other.vertexDirection
+    }
 }
 
 /// Gähler, Matching rules for quasicrystals (1993), §3, Figs. 1–2.

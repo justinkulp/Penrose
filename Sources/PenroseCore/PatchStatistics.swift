@@ -6,6 +6,7 @@ public struct PatchStatistics: Sendable {
     public let counts: [Kind: Int]
     public let exposedEdges, edgeDefects, vertexDefects, holes: Int
     public let area: Double
+    public let components: Int
 
     public init(_ tiles: [Tile], patch: Patch) {
         exposedEdges = patch.boundary.count
@@ -32,6 +33,7 @@ public struct PatchStatistics: Sendable {
         // Each shared edge contributes two sides and each boundary edge one.
         let edges = (sides + exposedEdges) / 2
         holes = edges - owner.count + components.count - tiles.count
+        self.components = components.count
         self.counts = counts
 
         // Measure each prototile once, in its own frame. C4/F4 use the

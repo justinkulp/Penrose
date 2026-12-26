@@ -119,6 +119,10 @@ public struct Tile: Hashable, Codable, Sendable {
     // A generated or imported projection can differ from the free motif.
     // The registration is relative to this tile, never to its neighbors.
     var a1: A1Registration?
+    var socolar: SocolarFace?
+
+    public var hasA1Registration: Bool { a1 != nil }
+    public var hasExplicitSocolarMarks: Bool { socolar != nil }
 
     var poseIndex: Int { turn + (mirrored ? kind.orientationCount : 0) }
 
@@ -152,9 +156,10 @@ public struct Tile: Hashable, Codable, Sendable {
 
     /// Transfer the original tile's artwork when explicitly moving or rotating it.
     public func carryingMarkings(of source: Tile) -> Tile {
-        guard kind == source.kind, let registration = source.a1 else { return self }
+        guard kind == source.kind, source.a1 != nil || source.socolar != nil else { return self }
         var result = self
-        result.a1 = registration
+        result.a1 = source.a1
+        result.socolar = source.socolar
         return result
     }
 
@@ -163,7 +168,7 @@ public struct Tile: Hashable, Codable, Sendable {
     public var matchingPose: Tile {
         let period = kind.matchingOrientationCount
         guard turn >= period else {
-            return a1 == nil ? self : Tile(kind, at: origin, turn: turn, mirrored: mirrored)
+            return a1 == nil && socolar == nil ? self : Tile(kind, at: origin, turn: turn, mirrored: mirrored)
         }
         let corners = vertices
         // Each rhomb half-turn skips two corners, each regular polygon
@@ -203,7 +208,7 @@ public struct Tile: Hashable, Codable, Sendable {
         return CGPoint(x: total.x / n, y: total.y / n)
     }
 
-    private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored, a1 }
+    private enum CodingKeys: CodingKey { case kind, origin, turn, mirrored, a1, socolar }
 
     // Format 3 stores the two hands of the F4 vertex as separate names.
     // Retain that spelling so older readers also restore the correct face.
@@ -216,6 +221,7 @@ public struct Tile: Hashable, Codable, Sendable {
         try output.encode(origin, forKey: .origin)
         try output.encode(turn, forKey: .turn)
         try output.encodeIfPresent(a1, forKey: .a1)
+        try output.encodeIfPresent(socolar, forKey: .socolar)
         if mirrored && !flipped { try output.encode(true, forKey: .mirrored) }
     }
 
@@ -241,6 +247,13 @@ public struct Tile: Hashable, Codable, Sendable {
                     debugDescription: "Invalid tile-local A1 registration")
             }
             a1 = registration
+        }
+        if let face = try input.decodeIfPresent(SocolarFace.self, forKey: .socolar) {
+            guard a1 == nil, face.valid(for: kind) else {
+                throw DecodingError.dataCorruptedError(forKey: .socolar, in: input,
+                    debugDescription: "Invalid or conflicting Socolar face and vertex claims")
+            }
+            socolar = face
         }
     }
 }

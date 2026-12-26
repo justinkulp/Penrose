@@ -40,6 +40,7 @@ final class GeometryTests {
         try suite.fixedMarkingChecks()
         try suite.octagonalSubstitutionChecks()
         try suite.socolarGlyphChecks()
+        try suite.socolarModelChecks()
         try suite.markedForcingChecks()
         try suite.inflationChecks()
         if CommandLine.arguments.contains("--coverage") { try suite.inflationCoverage() }

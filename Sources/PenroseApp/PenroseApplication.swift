@@ -32,6 +32,7 @@ import PenroseCore
                     NSApp.setActivationPolicy(.regular)
                     studio.preferences.startCheer()
                     NSApp.activate(ignoringOtherApps: true)
+                    DispatchQueue.main.async { studio.importEarlierSession(onLaunch: true) }
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -65,6 +66,10 @@ private struct TableCommands: Commands {
                     .keyboardShortcut("w").disabled(!studio.canChangeTabs)
             }
             Button("Open Boards…") { studio.open() }.keyboardShortcut(keys.menu(.open))
+            if studio.hasEarlierSession {
+                Button("Import Earlier Session…") { studio.importEarlierSession() }
+                    .disabled(!studio.canChangeTabs)
+            }
             Menu("Open Recent") {
                 ForEach(studio.recent, id: \.self) { url in
                     Button(url.lastPathComponent) { studio.openBoard(url) }
@@ -74,6 +79,8 @@ private struct TableCommands: Commands {
             }.disabled(studio.recent.isEmpty)
             Button("Browse Folder…") { studio.chooseFolder() }
             Button("Save Boards As…") { studio.save() }.keyboardShortcut(keys.menu(.save))
+            Button("Export Copy for 0.9.5…") { studio.exportLegacyCopy() }
+                .disabled(!studio.canChangeTabs)
             Button("Revert to Saved") { studio.revertToSaved() }
                 .disabled(studio.lastBoard == nil || !studio.canChangeTabs)
         }

@@ -181,52 +181,161 @@ enum SocolarSubstitution {
             0x5058, 0x9058, 0x67a3, 0x307296, 0xa5294b, 0x3a72b6, 0x9296, 0x85094b, 0x9296]),
     ]
 
-    private static func read(_ parent: Tile) throws -> (Rule, Int) {
-        let invalid = Failure("This tile’s keys, arrows or A1 lines do not form a Socolar motif. Check its markings before inflating.")
-        let local = Tile(parent.kind, turn: parent.turn).carryingMarkings(of: parent)
-        let marks = AmmannGrid(placed: [local]).decorations[0]
-        let edges = local.edges, n = edges.count
-        guard parent.kind.family == .socolar, marks.arrows.count == n else { throw invalid }
-        var matched: (Rule, Int)?
-        // Start at a source of the internal edge signs. On a rhomb
-        // exactly one of the two acute tips gives a canonical code.
-        for start in 0..<n where marks.arrows[start].edgeSign == 1 &&
-            marks.arrows[(start+n-1) % n].edgeSign == -1 {
-            let turn = edges[start].direction
-            var code = 0
-            for i in 0..<n {
-                guard let key = marks.arrows[(start+i) % n].socolarKey else { throw invalid }
-                code = 16*code + modulo(key-turn, 12)
-            }
-            guard let rule = rules[code], rule.kind == parent.kind else { continue }
-            let reference = rule.tile(at: edges[start].a, turn: turn)
-            let expected = AmmannGrid(placed: [reference]).decorations[0]
-            guard (0..<n).allSatisfy({ marks.arrows[(start+$0) % n] == expected.arrows[$0] }),
-                  AmmannGrid.sameBars(marks.segments, expected.segments) else { continue }
-            guard matched == nil else {
-                throw Failure("More than one Socolar substitution fits this tile’s markings. Inflation stopped without choosing one.")
-            }
-            matched = (rule, start)
+    // A1 is a property of the printed glyph. Use its fixed bar template
+    // regardless of the full keys supplied at its corners.
+    private static func representative(_ glyph: SocolarGlyph) -> Rule {
+        let index: Int
+        switch glyph {
+        case .squareA: index = 0x0703
+        case .squareB: index = 0x67a3
+        case .rhombA: index = 0x5058
+        case .rhombB: index = 0x9256
+        case .hexA: index = 0x107296
+        case .hexB: index = 0x850941
         }
-        guard let matched else { throw invalid }
-        return matched
+        return rules[index]!
+    }
+
+    static func barTemplate(_ glyph: SocolarGlyph, at origin: Vertex, turn: Int) -> Tile {
+        representative(glyph).tile(at: origin, turn: turn)
+    }
+
+    private static let legacyFaces = Dictionary(uniqueKeysWithValues: rules.map { code, rule in
+        let count = rule.kind == .hexagon ? 6 : 4
+        let keys = (0..<count).map { (code >> (4*(count - $0 - 1))) & 15 }
+        let faces = SocolarGlyph.allCases.map { SocolarFace(glyph: $0, keys: keys) }
+        let valid = faces.filter { $0.valid(for: rule.kind) }
+        precondition(valid.count == 1)
+        return (code, valid[0])
+    })
+    private static let legacy = Dictionary(uniqueKeysWithValues: legacyFaces.map { ($1, rules[$0]!) })
+
+    /// Preserve the existing registration whenever it encodes the exact
+    /// claims. All other refinements have their own directed representation.
+    static func tile(_ face: SocolarFace, at origin: Vertex, turn: Int) -> Tile {
+        if let old = legacy[face] { return old.tile(at: origin, turn: turn) }
+        var tile = Tile(face.glyph.kind, at: origin, turn: turn)
+        tile.socolar = face
+        return tile
+    }
+
+    static let additionalMotifs = SocolarFace.all.compactMap { face -> Tile? in
+        guard legacy[face] == nil else { return nil }
+        return tile(face, at: .zero(order: 12), turn: 0)
     }
 
     static let motifs = rules.values.map { $0.tile(at: .zero(order: 12), turn: 0) }
+
+    /// A directed pose fixes one printed image. A1 lines and the full
+    /// rotation at each vertex must refer to that very same image.
+    private static func read(_ parent: Tile) throws -> (SocolarFace, Int) {
+        let invalid = Failure("This tile’s keys, arrows or A1 lines do not form a Socolar motif. Check its markings before inflating.")
+        if let explicit = parent.socolar { return (explicit, 0) }
+        let local = Tile(parent.kind, turn: parent.turn).carryingMarkings(of: parent)
+        let marks = AmmannGrid(placed: [local]).decorations[0]
+        let edges = local.edges
+        guard let (face, start) = SocolarFace.identify(edges, kind: parent.kind,
+                signs: marks.arrows.map({ -$0.edgeSign }), keys: marks.arrows.compactMap(\.socolarKey),
+                sectors: nil) else { throw invalid }
+        let first = edges[start]
+        let model = tile(face, at: first.a, turn: first.direction)
+        let expected = AmmannGrid(placed: [model]).decorations[0]
+        guard edges.indices.allSatisfy({ marks.arrows[(start+$0) % edges.count] == expected.arrows[$0] }),
+              AmmannGrid.sameBars(marks.segments, expected.segments) else { throw invalid }
+        return (face, start)
+    }
+
+    /// Derive all refinements from the six printed layouts. Each corner of
+    /// a child is either fixed by occupied sectors, inherited from λv, or
+    /// determined by a signed slot at a single parent vertex.
+    private struct Layout {
+        struct Child {
+            let pose: Tile
+            let glyph: SocolarGlyph
+        }
+        let children: [Child]
+        let domains: [Vertex: Set<Int>]
+        let fixed: [Vertex: Int]
+
+        init(_ glyph: SocolarGlyph) {
+            let rule = representative(glyph)
+            var output = [Child]()
+            var possible = [Vertex: Set<Int>]()
+            for (position, code) in zip(rule.positions, rule.codes) {
+                let (a,b,c,d,k) = position
+                // Only the directed picture is read from the plate.
+                let child = legacyFaces[code]!.glyph
+                let pose = Tile(child.kind, at: Vertex(a,b,c,d,order: 12), turn: k)
+                output.append(Child(pose: pose, glyph: child))
+                for (v, domain) in zip(pose.vertices, child.allowed) {
+                    let keys = Set(domain.map { ($0+k) % 12 })
+                    possible[v] = possible[v]?.intersection(keys) ?? keys
+                }
+            }
+            children = output
+            domains = possible
+            fixed = possible.compactMapValues { $0.count == 1 ? $0.first : nil }
+        }
+
+        func replace(_ face: SocolarFace) -> [Tile] {
+            var output = fixed
+            let word = SocolarGlyph.word
+            func apply(_ key: Int, at v: Vertex) {
+                // All inputs to this compiler are finite, built-in tables.
+                precondition(domains[v]?.contains(key) == true)
+                if let previous = output.updateValue(key, forKey: v) { precondition(previous == key) }
+            }
+            for (i, edge) in Tile(face.glyph.kind).edges.enumerated() {
+                let key = face.keys[i], d = edge.direction
+                let base = OtherTilings.scaled(edge.a)
+                apply(key, at: base)
+                let w = Array(face.glyph.sectors[i])
+                let spoke = d + (w.first == "0" ? 0 : 1)
+                let occupied = w.indices.filter { w[$0] != "0" }.map { d + $0 }
+                // Both flanks and the occupied slots use the SAME key.
+                // The outside signs of the daughter's triple are opposite.
+                for h in [occupied[0]-2] + occupied + [occupied.last!+2] {
+                    let short = modulo(h - spoke, 4) == 3
+                    let q = Vertex.unit(short ? h-1 : h, order: 12)
+                        + Vertex.unit(short ? h+2 : h+1, order: 12)
+                    let middle = word[modulo(h-key, 12)]
+                    let k = (0..<12).filter { rotation in
+                        word[modulo(h-2-rotation, 12)] == (short ? "-" : "+") &&
+                        word[modulo(h-rotation, 12)] == middle &&
+                        word[modulo(h+2-rotation, 12)] == (short ? "+" : "-")
+                    }
+                    precondition(k.count == 1)
+                    apply(k[0], at: base + q)
+                }
+            }
+            return children.map { child in
+                let pose = child.pose
+                let keys = pose.vertices.map { modulo(output[$0]! - pose.turn, 12) }
+                let marks = SocolarFace(glyph: child.glyph, keys: keys)
+                precondition(marks.valid(for: pose.kind))
+                return tile(marks, at: pose.origin, turn: pose.turn)
+            }
+        }
+    }
+
+    private static let images: [SocolarFace: [Tile]] = {
+        let layouts = Dictionary(uniqueKeysWithValues: SocolarGlyph.allCases.map { ($0, Layout($0)) })
+        return Dictionary(uniqueKeysWithValues: SocolarFace.all.map { ($0, layouts[$0.glyph]!.replace($0)) })
+    }()
 
     static func inflate(_ tiles: [Tile]) throws -> [Tile] {
         var seen = [Tile: Tile]()
         var children = [Tile]()
         for parent in tiles {
             try Task.checkCancellation()
-            let (rule, start) = try read(parent)
+            let (face, start) = try read(parent)
             let edge = parent.edges[start]
             let anchor = OtherTilings.scaled(edge.a)
-            for (position, code) in zip(rule.positions, rule.codes) {
-                let (a,b,c,d,k) = position
-                let offset = Vertex(a,b,c,d,order: 12).rotated(by: edge.direction)
-                guard let motif = rules[code] else { throw Failure("Missing Socolar child motif.") }
-                let child = motif.tile(at: anchor + offset, turn: k + edge.direction)
+            guard let image = images[face] else { throw Failure("Missing Socolar substitution.") }
+            for local in image {
+                let offset = local.origin.rotated(by: edge.direction)
+                let child = Tile(local.kind, at: anchor + offset, turn: local.turn + edge.direction)
+                    .carryingMarkings(of: local)
                 let footprint = child.matchingPose
                 if let other = seen[footprint] {
                     guard other == child else {

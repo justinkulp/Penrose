@@ -14,7 +14,7 @@ struct LocalMarkings: Sendable {
         let bars: [Crossing]
 
         func sharesKey(with other: OriginalArrow) -> Bool {
-            arrow.vertexDirection == other.vertexDirection && arrow.socolarKey == other.socolarKey
+            arrow.sharesVertexKey(with: other)
         }
 
         func joins(_ other: Mark) -> Bool {
@@ -53,16 +53,20 @@ struct LocalMarkings: Sendable {
         let marks: [Mark] // In the canonical footprint's edge order.
     }
 
-    /// Each substitution row represents a distinct motif modulo rotation.
+    /// Include the complete refinements of all six printed Socolar faces.
     /// Restore every symmetry of the footprint once. Neither dictionary
     /// iteration order nor the numbering of the input corners chooses a fit.
     private static let catalog: [Kind: [[Pattern]]] = {
-        let motifs = OctagonalSubstitution.motifs + SocolarSubstitution.motifs
+        let motifs = OctagonalSubstitution.motifs + SocolarSubstitution.motifs + SocolarSubstitution.additionalMotifs
         var result = [Kind: [[Pattern]]]()
         for (kind, rows) in Dictionary(grouping: motifs, by: \.kind) {
             let period = kind.matchingOrientationCount
             let sorted = rows.sorted {
-                let a = $0.a1!, b = $1.a1!
+                if let a = $0.socolar, let b = $1.socolar {
+                    if a.glyph != b.glyph { return a.glyph.rawValue < b.glyph.rawValue }
+                    return a.keys.lexicographicallyPrecedes(b.keys)
+                }
+                guard let a = $0.a1, let b = $1.a1 else { return $0.a1 != nil }
                 return (a.x, a.y, a.m, a.n) < (b.x, b.y, b.m, b.n)
             }
             result[kind] = (0..<period).map { angle in

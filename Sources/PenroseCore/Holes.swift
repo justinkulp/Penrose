@@ -1,7 +1,10 @@
 import Foundation
 
 public enum FillResult: Sendable {
+    /// Exactly one complete physical fill, regardless of search order.
     case filled([Tile])
+    /// At least two distinct complete fills have been witnessed.
+    case ambiguous
     case impossible
     case inconclusive
 }
@@ -144,8 +147,8 @@ public struct Hole: Sendable {
     }
 
     /// Search simple, island-free holes. Only exhaustively failed searches
-    /// or impossible areas yield .impossible. For Ammann–Beenker and Socolar
-    /// the entire marked filling must be unique across all inventories.
+    /// or impossible areas yield .impossible. The entire physical filling
+    /// must be unique across all inventories, including any hidden markings.
     public func solve(against tiles: [Tile]) -> FillResult {
         guard !family.isBoyle, edges.count <= 130, tiles.allSatisfy({ $0.kind.family == family }) else {
             return .inconclusive
@@ -160,13 +163,12 @@ public struct Hole: Sendable {
         }
 
         let fixed = Set(edges)
-        let marked = family.hasA1Markings
         var budget = 500_000
         var first: [Tile]?
 
         // nil means this branch was exhausted. A result stops the search.
         func search(_ front: [Edge], _ fill: [Tile], _ left: [Kind: Int]) -> FillResult? {
-            if marked && Task.isCancelled { return .inconclusive }
+            if Task.isCancelled { return .inconclusive }
             // Edge cancellation proves exact coverage: the oriented boundary
             // of the disjoint tile interiors equals the original polygon.
             if front.isEmpty {
@@ -175,9 +177,13 @@ public struct Hole: Sendable {
                 guard fill.allSatisfy({ tile in
                     tile.origin.coefficients.allSatisfy { $0.magnitude <= 1 << 48 }
                 }) else { return .inconclusive }
-                guard marked else { return .filled(fill) }
                 if let first {
-                    if Set(first) != Set(fill) { return .inconclusive }
+                    // Two registrations or starting corners can encode one
+                    // physical marked placement. A different key still counts.
+                    let same = first.count == fill.count && first.allSatisfy { t in
+                        fill.contains { $0 == t || AmmannGrid.sameMarkedTile($0, t) }
+                    }
+                    if !same { return .ambiguous }
                 } else {
                     first = fill
                 }
@@ -194,21 +200,19 @@ public struct Hole: Sendable {
             for edge in front {
                 budget -= tiles.count + fill.count + 1
                 guard budget >= 0 else { return .inconclusive }
+                let fits: [Tile]
                 if family.isPenrose {
                     let (owner, other) = fixed.contains(edge) ? (board, placed) : (placed, board)
-                    choices = kinds.flatMap { owner.placements(on: edge.reversed, kind: $0, strict: true) }
+                    fits = kinds.flatMap { owner.placements(on: edge.reversed, kind: $0, strict: true) }
                         .filter { other.check($0) == .legal }
                 } else {
                     // The brush, forcing and this branch all use the same
                     // marked fits, including new point contacts inside the hole.
-                    let fits = kinds.flatMap { placed.placements(on: edge.reversed, kind: $0, strict: true) }
-                    if marked {
-                        budget -= kinds.count + fits.count
-                        guard budget >= 0 else { return .inconclusive }
-                        if !choices.isEmpty && fits.count >= choices.count { continue }
-                    }
-                    choices = fits
+                    fits = kinds.flatMap { placed.placements(on: edge.reversed, kind: $0, strict: true) }
                 }
+                budget -= kinds.count + fits.count
+                guard budget >= 0 else { return .inconclusive }
+                if choices.isEmpty || fits.count < choices.count { choices = fits }
                 if choices.count < 2 { break } // Propagate forced moves first.
             }
 
@@ -231,6 +235,7 @@ public struct Hole: Sendable {
             guard counts.values.reduce(0, +) <= 64 else { return .inconclusive }
             if let result = search(edges, [], counts) { return result }
         }
+        if Task.isCancelled { return .inconclusive }
         return first.map(FillResult.filled) ?? .impossible
     }
 }

@@ -344,7 +344,7 @@ import PenroseCore
     require(v2?.family == .octagonal && v2?.bars == true && v2?.marks == false && v2?.boyleC4 == nil,
             "Read five-board files without adding new families on open")
     let old = try? Workspace.read(JSONEncoder().encode(studio.document))
-    require(old?.version == 1 && old?.octagonal == nil, "Older P2/P3 documents stay readable")
+    require(old?.version == Workspace.currentVersion && old?.octagonal == nil, "Older P2/P3 documents stay readable")
     for family in Family.allCases where !family.isPenrose {
         studio.switchTo(family)
         let sample = studio.tiles
@@ -410,11 +410,12 @@ import PenroseCore
                 raw.family = family
                 raw.tiles = OtherTilings.example(family)
                 var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(raw)) as! [String: Any]
+                json["version"] = 2
                 json.removeValue(forKey: "fixedA1")
                 let legacy = try Workspace.read(JSONSerialization.data(withJSONObject: json))
                 let reopened = try Workspace.read(JSONEncoder().encode(legacy))
-                require(legacy.tiles == sample && reopened == legacy && raw.tiles != sample,
-                        "Register a legacy projection exactly once · " + family.title)
+                require(legacy.tiles == raw.tiles && reopened == legacy && legacy.migration?.fromVersion == 2,
+                        "Retain the saved turns without an order-dependent fit · " + family.title)
                 let source = sample[0]
                 let stencil = PatchStamp([source], family: family, board: [], patch: Patch([]))!
                 let pasted = stencil.placement(at: .zero, scale: 100, free: true).tiles[0]
@@ -441,7 +442,7 @@ import PenroseCore
             require(!ink(true, false).contains { $0.id.hasPrefix("ammann-") }, "Hide grid")
             studio.set(\.refined, false)
             let restored = try? Workspace.read(JSONEncoder().encode(studio.document))
-            require(restored?.version == 2 && restored?.refined == false && studio.displayedGrid == nil,
+            require(restored?.version == Workspace.currentVersion && restored?.refined == false && studio.displayedGrid == nil,
                     "Retain alternate overlay · " + family.title)
             if family == .socolar {
                 require(ink(false, true).filter { $0.id.hasPrefix("direction-") }.count == 6,
@@ -453,12 +454,12 @@ import PenroseCore
             studio.set(\.refined, true)
             require(studio.tiles == sample, "Overlay changes preserve tiles")
             if family == .socolar {
-                // A single outline admits two legal square motifs whose bars
+                // A single outline admits three legal square motifs whose bars
                 // and edge arrows agree. Only the key at the free corner differs.
                 let square = Tile(.dodecSquare, at: Vertex(3, 4, 0, -2, order: 12), turn: 5)
                 let sides = Set(square.edges.map(\.reversed))
                 guard let edge = studio.patch.boundary.first(where: sides.contains) else {
-                    require(false, "Missing two-key Socolar attachment")
+                    require(false, "Missing three-key Socolar attachment")
                     return
                 }
                 studio.choose(.dodecSquare)
@@ -466,8 +467,12 @@ import PenroseCore
                 canvas.mouseMoved(with: event(.mouseMoved, p))
                 let choices = canvas.preview?.choices ?? []
                 let options = choices.filter { $0.matchingPose == square.matchingPose }
-                require(options.count == 2 && !AmmannGrid.sameMarkedTile(options[0], options[1]),
-                        "Strict offers both legal keys for the same Socolar square")
+                // The second square sector admits 6, 8 or 10 at its first corner.
+                // Rotating five steps gives 11, 1 or 3. The other claims are fixed.
+                let keys = AmmannGrid(placed: options).decorations.map { $0.arrows.compactMap(\.socolarKey) }
+                require(keys.count == 3 && Set(keys) == [[1,10,3,8], [3,10,3,8], [11,10,3,8]] &&
+                        options.allSatisfy { studio.patch.check($0) == .legal },
+                        "Strict offers exactly the three free keys on this Socolar square")
                 let visible = studio.document.marks
                 studio.set(\.marks, false)
                 studio.set(\.bars, false)
@@ -1124,6 +1129,9 @@ import PenroseCore
     if case .filled(let patch) = holes[0].solve(against: studio.tiles) {
         require(patch.count == 10, "Ten-tile local filling")
         let revision = studio.boardRevision
+        let original = studio.tiles
+        studio.placeHoleFill(patch + [patch[0]], for: revision)
+        require(studio.tiles == original && studio.boardRevision == revision, "Reject a conflicting fill as a whole")
         studio.placeHoleFill(patch, for: revision)
         require(HoleSolver.holes(in: studio.tiles).isEmpty, "Closed decapod")
         let closed = studio.tiles
@@ -1173,7 +1181,7 @@ import PenroseCore
     } catch { require(false, "Export failed \(error)") }
     let state = studio.document
     var copy = try? Workspace.read(JSONEncoder().encode(state))
-    require(copy?.version == 3 && Family.allCases.allSatisfy { state.board($0) != nil && copy?.board($0) == state.board($0) },
+    require(copy?.version == Workspace.currentVersion && Family.allCases.allSatisfy { state.board($0) != nil && copy?.board($0) == state.board($0) },
             "Save / reopen all seven boards")
     copy?.family = .boyleC4
     require(copy?.redBars == true && copy?.blueBars == false, "Restore C4 with red only")
@@ -1186,6 +1194,7 @@ import PenroseCore
         let folder = root.appendingPathComponent("Patterns", isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: scratch) }
+        try checkBoardMigration(in: scratch, require: require)
         let file = root.appendingPathComponent("Rosette.json")
         studio.browse(root)
         let first = try BoardFolder.children(studio.folder!)
@@ -1377,6 +1386,20 @@ import PenroseCore
         let previous = try JSONEncoder().encode(state)
         defaults.set(previous, forKey: "Penrose.table.v3")
         let saved = Studio(restore: false, tabDefaults: defaults)
+        let startingID = saved.activeTabID
+        saved.importEarlierSession(onLaunch: true) { alert in
+            require(alert.buttons.last?.title == "Later", "Defer a previous session without deleting it")
+            return .alertSecondButtonReturn
+        }
+        saved.importEarlierSession(onLaunch: true) { _ in
+            require(false, "Later should not repeat the launch prompt")
+            return .alertSecondButtonReturn
+        }
+        require(saved.activeTabID == startingID && saved.hasEarlierSession && saved.tabCount == 1,
+                "A deferred session stays available under File")
+        saved.importEarlierSession { _ in .alertFirstButtonReturn }
+        require(!saved.hasEarlierSession && saved.tabCount == 2, "Import the session as a new tab once")
+        saved.closeTab(startingID)
         let old = saved.activeTabID
         require(saved.document == state && saved.tabItems[0].isDirty, "Import and protect the older autosave")
         saved.newTab()
@@ -1504,13 +1527,21 @@ import PenroseCore
     let original = studio.document
     let request = TransformSheet.Request(studio: studio, steps: 1)
     func current() -> Bool { TransformSheet.Request(studio: studio, steps: 1) == request }
-    let output = try PatchOperation.convert.preview(wheel, strict: request.strict)
+    do {
+        _ = try PatchOperation.convert.preview(wheel, strict: request.strict)
+        require(false, "Do not offer to repair an incompatible wheel")
+    } catch {
+        require(studio.document == original && current(), "Incompatible conversion stops without a guessed preview")
+    }
+    // Exercise the guarded Apply path even when the scientific checker refuses a real conversion.
+    let output = PatchOperation.Output(tiles: [Tile(.c4Square)], warning: "Incomplete test patch",
+        conversion: .init(source: .octagonal, target: .boyleC4, omitted: [0], shift: .zero(order: 8), partial: true))
     guard let warning = output.warning, !warning.isEmpty else {
         require(false, "Incompatible markings need confirmation even with lines hidden")
         return
     }
     let canceled = output.apply(to: studio, red: false, blue: false, isCurrent: current) { alert in
-        require(alert.informativeText.contains(warning) && alert.buttons.map(\.title) == ["Cancel", "Use Anyway"]
+        require(alert.informativeText.contains(warning) && alert.buttons.map(\.title) == ["Cancel", "Open Copy"]
                 && alert.buttons.first?.keyEquivalent == "\r", "Explain the risk and default to Cancel")
         return .alertFirstButtonReturn
     }
@@ -1529,19 +1560,29 @@ import PenroseCore
             "Cancellation adds no undo step and an edit invalidates the warning")
     studio.redo()
     let refreshed = TransformSheet.Request(studio: studio, steps: 1)
-    let reviewed = try PatchOperation.convert.preview(studio.tiles, strict: refreshed.strict)
+    let reviewed = output
+    let sourceID = studio.activeTabID
     let accepted = reviewed.apply(to: studio, red: false, blue: true, isCurrent: {
         TransformSheet.Request(studio: studio, steps: 1) == refreshed
     }) { _ in .alertSecondButtonReturn }
     let destination = studio.document
     require(accepted && destination.tiles == reviewed.tiles && destination.board(.octagonal) == wheel
-            && !destination.redBars && destination.blueBars, "Use Anyway commits only the reviewed tiles and layers")
+            && !destination.redBars && destination.blueBars && studio.tabCount == 2 && studio.lastBoard == nil,
+            "A partial conversion commits only the reviewed tiles in a detached copy")
+    let readback = try Workspace.read(destination.encoded())
+    require(readback == destination && readback.currentConversion?.omitted == [0], "Save the conversion support and source")
+    studio.edit([])
+    require(studio.document.currentConversion == nil, "Editing the target breaks the association")
+    studio.undo()
+    require(studio.document == destination, "Undo restores the source support")
     studio.undo()
     require(studio.document == original, "Undo restores the source and previous destination")
     studio.redo()
     require(studio.document == destination, "Redo restores the approved conversion")
     studio.undo()
 
+    studio.selectTab(sourceID)
+    require(studio.document == original && studio.tabCount == 2, "The original tab stays unchanged")
     studio.edit(AmmannGrid.preservingFit(wheel))
     let verified = try PatchOperation.convert.preview(studio.tiles, strict: true)
     let applied = verified.apply(to: studio, red: true, blue: true, isCurrent: { true }) { _ in
@@ -1592,6 +1633,10 @@ import PenroseCore
         require(!used && studio.document == start, "Cancel leaves both boards intact for " + name)
     }
 
+    let meeting = try PatchOperation.convert.preview([Tile(.thick, turn: 1),
+        Tile(.thick, at: Vertex(1, 0, 1, 0), turn: 8)], strict: true)
+    require(meeting.warning == nil && meeting.note?.contains("2 to 1") == true,
+            "Disclose a new point contact without rejecting the marked completion")
     let outer = try PatchOperation.convert.preview([Tile(.thick), Tile(.thick, turn: 2)], strict: true)
     let lone = try PatchOperation.convert.preview([Tile(.dart)], strict: true)
     require(outer.warning == nil && outer.note?.contains("one thin rhomb") == true &&

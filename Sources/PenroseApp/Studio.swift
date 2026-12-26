@@ -18,7 +18,39 @@ enum Tool: String, CaseIterable {
 
 // All tabletops travel together, independently of the viewport.
 struct Workspace: Codable, Equatable {
-    var version = 1
+    static let currentVersion = 4
+    private(set) var version = Self.currentVersion
+    // No filenames or local paths travel with a shared board.
+    private(set) var migration: Migration?
+    struct Migration: Codable, Equatable {
+        let fromVersion: Int
+        let octagonalRotations: Int
+        let socolarRotations: Int
+    }
+    // The original board itself is the evidence. Never synthesize it from the
+    // preview or silently reuse this record after either board has changed.
+    struct Conversion: Codable, Equatable {
+        let source: Family
+        let target: Family
+        let omitted: [Int]
+        let shift: Vertex
+        let partial: Bool
+        func includes(_ f: Family) -> Bool { source == f || target == f }
+        func valid(in doc: Workspace) -> Bool {
+            let pair = Set([source, target])
+            guard (pair == [.boyleC4, .octagonal] || pair == [.boyleF4, .socolar]),
+                  shift.order == source.order, shift.coefficients.allSatisfy({ $0.magnitude <= 1 << 48 }),
+                  let input = doc.board(source), !input.isEmpty, doc.board(target)?.isEmpty == false,
+                  omitted.allSatisfy({ input.indices.contains($0) }) else { return false }
+            return true
+        }
+    }
+    var octagonalConversion: Conversion?
+    var dodecagonalConversion: Conversion?
+    var currentConversion: Conversion? {
+        [octagonalConversion, dodecagonalConversion].compactMap { $0 }.first { $0.includes(family) }
+    }
+
     var family: Family = .rhombs
     var rhombs = Example.rosette.tiles(.rhombs)
     var kites = Example.sun.tiles(.kites)
@@ -37,7 +69,8 @@ struct Workspace: Codable, Equatable {
     // Keep the original five boards' shared setting and JSON key.
     private var standardBars = false
     private enum CodingKeys: String, CodingKey {
-        case version, family, rhombs, kites, octagonal, socolar, squareTriangle
+        case octagonalConversion, dodecagonalConversion
+        case version, migration, family, rhombs, kites, octagonal, socolar, squareTriangle
         case boyleC4, boyleF4, strict, marks, standardBars = "bars"
         case octagonalA1, socolarA1, c4Lines, f4Lines, fixedA1
     }
@@ -125,8 +158,8 @@ struct Workspace: Codable, Equatable {
     var tiles: [Tile] {
         get { board(family) ?? [] }
         set {
-            if family.isBoyle { version = 3 }
-            else if !family.isPenrose { version = max(2, version) }
+            if octagonalConversion?.includes(family) == true { octagonalConversion = nil }
+            if dodecagonalConversion?.includes(family) == true { dodecagonalConversion = nil }
             switch family {
             case .rhombs: rhombs = newValue
             case .kites: kites = newValue
@@ -140,21 +173,94 @@ struct Workspace: Codable, Equatable {
     }
 
     static func read(_ data: Data) throws -> Workspace {
-        try JSONDecoder().decode(Workspace.self, from: data).validated()
+        try decode(data).validated()
+    }
+
+    static func decode(_ data: Data) throws -> Workspace {
+        let header = try JSONDecoder().decode(Header.self, from: data)
+        guard (1...currentVersion).contains(header.version) else { throw BoardError.unsupported(header.version) }
+        return try JSONDecoder().decode(Workspace.self, from: data)
+    }
+
+    private struct Header: Decodable { let version: Int }
+
+    static func checkDestination(_ url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard let header = try? JSONDecoder().decode(Header.self, from: data) else {
+            throw BoardError.unrecognized
+        }
+        if (1..<currentVersion).contains(header.version) { throw BoardError.original }
+        guard header.version == currentVersion else { throw BoardError.unsupported(header.version) }
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        guard try Self.read(data) == self else { throw BoardError.readback }
+        return data
+    }
+
+    // Format 3 has the identical fixed-tile and display fields. The export
+    // is a separate file and never becomes this tab's save destination.
+    func legacyCopy() throws -> Data {
+        guard version == Self.currentVersion, fixedA1 == true else { throw BoardError.readback }
+        if socolar?.contains(where: \.hasExplicitSocolarMarks) == true {
+            throw BoardError.incompatible("This workspace contains Socolar keys that 0.9.5 cannot represent.")
+        }
+        if octagonalConversion != nil || dodecagonalConversion != nil {
+            throw BoardError.incompatible("Version 0.9.5 cannot retain the conversion record and its boundary evidence.")
+        }
+        if let migration, migration.octagonalRotations > 0 || migration.socolarRotations > 0 {
+            throw BoardError.incompatible("Version 0.9.5 cannot flag unverified markings from an earlier import.")
+        }
+        var copy = self
+        copy.version = 3
+        copy.migration = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(copy)
+        var reopened = try Self.read(data)
+        reopened.migration = migration
+        guard reopened == self else { throw BoardError.readback }
+        return data
     }
 
     func validated() throws -> Workspace {
         var doc = self
-        guard (1...3).contains(doc.version), doc.board(doc.family) != nil else { throw CocoaError(.fileReadUnknown) }
+        guard (1...Self.currentVersion).contains(version) else { throw BoardError.unsupported(version) }
+        guard doc.board(doc.family) != nil,
+              version < Self.currentVersion || fixedA1 == true,
+              version == Self.currentVersion || socolar?.contains(where: \.hasExplicitSocolarMarks) != true
+        else { throw CocoaError(.fileReadCorruptFile) }
         for family in Family.allCases {
             guard let list = doc.board(family) else { continue }
             guard TileNeighborhood().check(list, family: family) != .blocked else {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
-        if doc.fixedA1 != true {
-            doc.octagonal = doc.octagonal.map { AmmannGrid.preservingFit($0, legacy: true) }
-            doc.socolar = doc.socolar.map { AmmannGrid.preservingFit($0, legacy: true) }
+        if let record = migration {
+            guard version == Self.currentVersion, (1..<version).contains(record.fromVersion),
+                  (0...Int(Int32.max)).contains(record.octagonalRotations),
+                  (0...Int(Int32.max)).contains(record.socolarRotations) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        for (order, item) in [(8, octagonalConversion), (12, dodecagonalConversion)] {
+            guard let record = item else { continue }
+            guard version == Self.currentVersion, record.source.order == order, record.valid(in: doc),
+                  record.partial || record.omitted.isEmpty, Set(record.omitted).count == record.omitted.count
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        if version < Self.currentVersion {
+            // File order cannot supply missing keys. Opening these poses
+            // with their saved turns requires an explicit choice at import.
+            func missing(_ board: [Tile]?) -> Int {
+                guard fixedA1 != true else { return 0 }
+                return board?.filter { !$0.hasA1Registration }.count ?? 0
+            }
+            doc.migration = Migration(fromVersion: version, octagonalRotations: missing(octagonal),
+                                      socolarRotations: missing(socolar))
+            doc.version = Self.currentVersion
             doc.fixedA1 = true
         }
         return doc
@@ -457,6 +563,11 @@ struct Workspace: Codable, Equatable {
     // A hole search runs off the main thread. Its result belongs to one board revision.
     func placeHoleFill(_ fill: [Tile], for revision: Int) {
         guard !isAutoCompleting, boardRevision == revision else { return }
+        guard !fill.isEmpty, BoundaryAnalysis.compatible(fill, with: tiles) else {
+            hint = "This fill has incompatible contacts. The board is unchanged."
+            hintIsError = true
+            return
+        }
         edit(tiles + fill)
     }
 
@@ -629,11 +740,20 @@ struct Workspace: Codable, Equatable {
         commit(state, fit: true)
     }
 
-    func acceptTransform(_ output: [Tile], red: Bool = true, blue: Bool = true) {
+    func acceptTransform(_ output: [Tile], red: Bool = true, blue: Bool = true,
+                         conversion: Workspace.Conversion? = nil) {
         guard let kind = output.first?.kind else { return }
+        if conversion?.partial == true {
+            let title = availableTitle(active.item.title + " (conversion)")
+            insertTab(WorkspaceTab(document, title: title, dirty: true, protectedSource: active.item.protectedSource))
+        }
         var state = document
         state.family = kind.family
         state.tiles = output
+        if let conversion {
+            if kind.family.order == 8 { state.octagonalConversion = conversion }
+            else { state.dodecagonalConversion = conversion }
+        }
         if kind.family.isBoyle {
             state.redBars = red
             state.blueBars = blue
@@ -688,12 +808,28 @@ struct Workspace: Codable, Equatable {
                 NSLocalizedDescriptionKey: "This file is open in another tab. Choose a different name."
             ])
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(tab.document).write(to: destination, options: .atomic)
+        try Workspace.checkDestination(destination)
+        guard !tabs.contains(where: { $0.item.protectedSource?.resolvingSymlinksInPath() == destination }) else {
+            throw BoardError.original
+        }
+        try tab.document.encoded().write(to: destination, options: .atomic)
         tab.markSaved(at: destination)
         session?.write(tab)
         remember(destination)
+    }
+
+    func exportLegacyCopy() {
+        do {
+            let data = try document.legacyCopy()
+            let panel = NSSavePanel()
+            panel.title = "Export a copy for Penrose 0.9.5"
+            panel.message = "Choose a new filename. This copy keeps all boards and markings. Import history stays in the current workspace."
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = active.item.title + " (0.9.5).json"
+            panel.directoryURL = (active.item.url ?? active.item.protectedSource)?.deletingLastPathComponent() ?? folder
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try data.write(to: url, options: .withoutOverwriting)
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func export(_ initialFormat: FigureExporter.Format = .pdf) {
@@ -714,7 +850,7 @@ struct Workspace: Codable, Equatable {
     private func save(_ tab: WorkspaceTab) -> Bool {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.directoryURL = tab.item.url?.deletingLastPathComponent() ?? folder
+        panel.directoryURL = (tab.item.url ?? tab.item.protectedSource)?.deletingLastPathComponent() ?? folder
         let suggestedName = tab.item.title == "Untitled" ? "Penrose" : tab.item.title
         panel.nameFieldStringValue = tab.item.url?.lastPathComponent ?? suggestedName + ".json"
         panel.title = "Save all boards in “\(tab.item.title)”"
@@ -728,6 +864,39 @@ struct Workspace: Codable, Equatable {
         }
     }
 
+    var hasEarlierSession: Bool { session?.hasPreviousSession == true }
+
+    func importEarlierSession(onLaunch: Bool = false, present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
+        guard let session, canChangeTabs else { return }
+        if onLaunch && session.takeRecoveryNotice() {
+            let alert = NSAlert()
+            alert.messageText = "Some tabs couldn’t be restored."
+            alert.informativeText = "Penrose kept a recovery snapshot of the available session data. You can reopen saved files from the File menu."
+            _ = present(alert)
+        }
+        guard session.hasPreviousSession,
+              !onLaunch || session.shouldOfferImport else { return }
+        do {
+            let copies = try session.earlierCopies()
+            let info = copies.tabs.compactMap { $0.document.migration }
+            let alert = MigrationPrompt.make(info, file: nil)
+            if !copies.skipped.isEmpty {
+                let positions = copies.skipped.map(String.init).joined(separator: ", ")
+                alert.alertStyle = .warning
+                alert.informativeText += "\n\nUnreadable tabs at positions \(positions) will be skipped. The earlier session will remain available in File."
+            }
+            let open = present(alert) == .alertFirstButtonReturn
+            guard open && canChangeTabs else { session.rememberOffer(imported: false); return }
+            for tab in copies.tabs { session.write(tab) }
+            tabs.append(contentsOf: copies.tabs)
+            activate(copies.tabs[copies.selected])
+            session.rememberOffer(imported: copies.skipped.isEmpty)
+        } catch {
+            session.rememberOffer(imported: false)
+            _ = present(NSAlert(error: error))
+        }
+    }
+
     func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -738,22 +907,43 @@ struct Workspace: Codable, Equatable {
         for url in panel.urls { openBoard(url) }
     }
 
-    func readBoard(_ url: URL) throws {
-        guard canChangeTabs else { return }
+    func readBoard(_ url: URL, present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) throws {
+        guard canChangeTabs, url.isFileURL else { return }
         let source = url.resolvingSymlinksInPath()
         if let tab = tabs.first(where: { $0.item.url == source }) {
             selectTab(tab.item.id)
         } else {
-            let state = try Workspace.read(Data(contentsOf: source))
-            insertTab(WorkspaceTab(state, url: source))
+            let raw = try Workspace.decode(Data(contentsOf: source))
+            let state = try raw.validated()
+            if raw.version < Workspace.currentVersion {
+                guard openMigratedCopy(state, source: source, present: present) else { return }
+            } else {
+                insertTab(WorkspaceTab(state, url: source))
+            }
         }
         remember(source)
     }
 
-    func revertToSaved() {
+    private func openMigratedCopy(_ state: Workspace, source: URL,
+                                  present: @MainActor (NSAlert) -> NSApplication.ModalResponse) -> Bool {
+        let tab = activeTabID
+        guard let info = state.migration,
+              present(MigrationPrompt.make([info], file: source.lastPathComponent)) == .alertFirstButtonReturn,
+              canChangeTabs, activeTabID == tab else { return false }
+        let title = availableTitle(source.deletingPathExtension().lastPathComponent + " (migrated)")
+        insertTab(WorkspaceTab(state, title: title, dirty: true, protectedSource: source))
+        return true
+    }
+
+    func revertToSaved(present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
         guard let url = lastBoard, canChangeTabs else { return }
         do {
-            let state = try Workspace.read(Data(contentsOf: url))
+            let raw = try Workspace.decode(Data(contentsOf: url))
+            let state = try raw.validated()
+            guard raw.version == Workspace.currentVersion else {
+                _ = openMigratedCopy(state, source: url, present: present)
+                return
+            }
             if state != document { commit(state, fit: true, includeDisplay: true) }
             objectWillChange.send()
             active.markSaved(at: url)
@@ -766,7 +956,8 @@ struct Workspace: Codable, Equatable {
         do { try readBoard(url) } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn’t open this Penrose file"
-            alert.informativeText = "Choose a Penrose JSON file with valid, non-overlapping tiles."
+            alert.informativeText = (error as? BoardError)?.errorDescription
+                ?? "Choose a Penrose JSON file with valid, non-overlapping tiles."
             alert.runModal()
         }
     }
@@ -808,7 +999,7 @@ extension Studio {
         let source = tabs[index]
         let title = availableTitle(source.item.title + " copy")
         // Copy the in-memory boards, leaving the file association and undo history behind.
-        let copy = WorkspaceTab(source.document, title: title, dirty: true)
+        let copy = WorkspaceTab(source.document, title: title, dirty: true, protectedSource: source.item.protectedSource)
         copy.editor = source === active ? currentEditor : source.editor
         insertTab(copy, at: index + 1)
     }

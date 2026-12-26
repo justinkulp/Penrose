@@ -11,9 +11,11 @@ import PenroseCore
 
     // Counts include only the given replacement. One triangle gives three 18-tile
     // wheels and a central triangle. Their 51 vertices seed the next step.
+    // The second step gives 51 × 18 + 37 × 1 + 18 × 5 = 1045.
+    // The old global fill pass appended three more boundary triangles.
     let fixtures: [(Kind, Int, Int)] = [
         (.thick, 7, 28), (.kite, 6, 25), (.octSquare, 9, 61),
-        (.dodecSquare, 9, 185), (.triangle, 55, 1048)
+        (.dodecSquare, 9, 185), (.triangle, 55, 1045)
     ]
     do {
         try checkUnverifiedInflation(require)

@@ -37,6 +37,19 @@ extension GeometryTests {
                         }
                     })
                 }
+            } else if family == .squareTriangle {
+                // The wheel union encloses six triangular notches. The gap
+                // solver can suggest the missing tiles as a separate edit.
+                expect(gaps.count == 6)
+                for gap in gaps {
+                    guard case .filled(let fill) = gap.solve(against: expanded) else {
+                        expect(false, test: "The outer triangle has a unique fill")
+                        return
+                    }
+                    expect(fill.count == 1 && fill[0].kind == .triangle)
+                    expect(Set(fill[0].edges) == Set(gap.edges))
+                }
+                try stampfliLocality()
             } else {
                 expect(gaps.isEmpty, test: "Continuous inflation \(family)")
             }
@@ -85,6 +98,32 @@ extension GeometryTests {
             expect(Patch(Array(corners.prefix(2))).check(corners[2]) == .mismatch)
             expect(Patch(corners).mismatchedVertices.contains(zero))
             expect((try? TilingTransform.inflate.apply(to: corners)) == nil)
+        }
+    }
+
+    private func stampfliLocality() throws {
+        let o = Vertex.zero(order: 12)
+        let pair = [Tile(.triangle), Tile(.triangle, at: o - .unit(0, order: 12))]
+        let fan = [Tile(.triSquare), Tile(.triSquare, at: o - .unit(0, order: 12)),
+                   Tile(.triangle, at: o - .unit(2, order: 12), turn: 2),
+                   Tile(.triangle, at: o - .unit(2, order: 12))]
+        let remote = Tile(.triangle, at: Vertex(100, 0, 0, 0, order: 12))
+        let ring = remote.edges.map { Tile(.triSquare, at: $0.b, turn: $0.reversed.direction) }
+        expect(HoleSolver.holes(in: ring).count == 1)
+        for (local, expected) in [(pair, 92), (fan, 156)] {
+            let separate = try local.flatMap { try OtherTilings.inflate([$0]) }
+            let first = try TilingTransform.inflate.apply(to: local)
+            expect(first.count == expected && Set(first) == Set(separate))
+            let second = try OtherTilings.inflate(first)
+            for distant in [ring, ring + [remote]] {
+                let other = try OtherTilings.inflate(distant)
+                let together = try TilingTransform.inflate.apply(to: local + distant)
+                let reversed = try OtherTilings.inflate((local + distant).reversed())
+                expect(Set(together) == Set(first + other) && Set(reversed) == Set(together))
+                let next = try OtherTilings.inflate(together)
+                let expectedNext = try OtherTilings.inflate(other)
+                expect(Set(next) == Set(second + expectedNext))
+            }
         }
     }
 }

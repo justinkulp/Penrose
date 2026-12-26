@@ -86,6 +86,7 @@ extension GeometryTests {
         let wheel = stride(from: 0, to: 12, by: 2).map { Tile(.triangle, turn: $0) }
         let collar = Patch(wheel).boundary.map { outside($0, .triSquare) }
         recover(collar, wheel)
+        ambiguousStampfliHole()
 
         // The same area as one hexagon and three rhombs also allows one
         // hexagon, a square and one rhomb. The latter cannot fit this rim.
@@ -122,5 +123,40 @@ extension GeometryTests {
         let blocked = HoleSolver.holes(in: ring)
         expect(blocked.count == 1 && blocked[0].edges.count == 6)
         guard case .impossible = blocked[0].solve(against: ring) else { expect(false); return }
+    }
+
+    private func ambiguousStampfliHole() {
+        // Two different orientations of the 18-piece wheel have exactly
+        // the same outer dodecagon. A triangle on each side admits both.
+        func wheel(_ offset: Int) -> [Tile] {
+            var pieces = [Tile]()
+            for k in stride(from: offset, to: 12, by: 2) {
+                pieces.append(Tile(.triangle, turn: k))
+                pieces.append(Tile(.triSquare, at: .unit(k, order: 12), turn: k + 1))
+                pieces.append(Tile(.triangle, at: .unit(k + 2, order: 12), turn: k + 1))
+            }
+            return pieces
+        }
+        let a = wheel(0), b = wheel(1)
+        let sides = Patch(a).boundary
+        expect(Set(a) != Set(b) && Set(sides) == Set(Patch(b).boundary))
+        let rim = sides.map { Tile(.triangle, at: $0.b, turn: $0.reversed.direction) }
+        for solution in [a, b] {
+            var placed = rim
+            for tile in solution {
+                expect(Patch(placed).check(tile) == .legal)
+                placed.append(tile)
+            }
+            expect(HoleSolver.holes(in: placed).isEmpty)
+        }
+        for board in [rim, Array(rim.reversed())] {
+            let holes = HoleSolver.holes(in: board)
+            guard holes.count == 1, case .ambiguous = holes[0].solve(against: board) else {
+                expect(false, test: "Never select the first matching wheel")
+                return
+            }
+            let forced = Set(BoundaryAnalysis(board).moves)
+            expect(forced.isDisjoint(with: a) && forced.isDisjoint(with: b))
+        }
     }
 }

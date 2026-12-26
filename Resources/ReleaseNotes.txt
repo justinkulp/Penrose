@@ -1,9 +1,7 @@
-Penrose 0.9.5
+Penrose 0.9.6
 
-• On Ammann–Beenker and Socolar boards, Strict checks vertex stars, complete vertex keys, edge arrows and A1 lines, even when hidden. Tab cycles through compatible fits. Use Defect to place a deliberate mismatch.
-• Forced moves, Auto Complete and Find Fill on these boards require a unique marked solution. Inflation applies local rules to the tiles already on the board. Fill any desired gaps first.
-• Socolar now shows the published key sectors and edge-arrow directions. Inspect shows full key angles on both boards.
-• Conversions warn about lost markings and changes to holes. The experimental C4 and F4 maps use the source markings and check the return trip when possible.
-• Unreliable line extrapolations pause with an explanation. Dragging a tile back to its starting point preserves its exact position and undo history.
-
-Saved 0.9.4 boards keep their tile positions and stored markings. Socolar arrows look different under the corrected convention. Previously accepted contacts may now appear as defects and prevent inflation.
+• Open older boards as unsaved copies. Cancel leaves your current tab and the original file untouched. If you choose Later for a previous session, use File → Import Earlier Session… to return to it.
+• New files keep the complete Socolar vertex keys. File → Export Copy for 0.9.5… checks that the older format can preserve your markings.
+• Conversions involving Boyle’s C4 or F4 check the return trip. Amber shows source pieces at risk. Review a partial result in a separate tab and use Show preserved source to return to the original.
+• Socolar inflation carries the printed keys through each local substitution. Square–triangle inflation leaves boundary gaps for you to inspect.
+• Find fill leaves ambiguous holes open. It checks the whole proposed fill again before placing any tile.

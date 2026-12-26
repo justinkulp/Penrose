@@ -1,12 +1,7 @@
 import Foundation
 
-/// Local evidence on one recovered face, in counterclockwise edge order.
-/// Read a vertex key at each corner. C4 also supplies each edge sign.
+/// Read a complete vertex key from an ordered F4 triangle.
 struct ConversionArrows {
-    let keys: [Int]
-    let signs: [Int]?
-    var socolarKeys: [Int]? = nil
-
     /// The three long F4 arrows order the tips from farthest (source) to
     /// closest (sink) in internal space. Undo the +15° similarity. Which
     /// side of the sink carries the source selects the full vertex key.
@@ -24,14 +19,12 @@ struct ConversionArrows {
         return (ray, (ray/2 + offset) % 12)
     }
 
-    func agrees(with tile: Tile) -> Bool {
-        let marks = AmmannGrid(placed: [tile]).decorations[0].arrows
-        if let socolarKeys, marks.compactMap(\.socolarKey) != socolarKeys { return false }
-        return marks.map(\.vertexDirection) == keys && (signs == nil || marks.map(\.edgeSign) == signs)
-    }
-
     #if DEBUG
-    // Independent projection check in the test suite.
+    // Independent projection check in the test suite. It always receives
+    // the supplied signs. Conversion never calls the projection checker.
+    let keys: [Int]
+    let signs: [Int]
+    var socolarKeys: [Int]? = nil
     typealias Vector = SIMD2<Double>
 
     private static func dot(_ p: Vector, _ q: Vector) -> Double { p.x*q.x + p.y*q.y }
@@ -55,6 +48,7 @@ struct ConversionArrows {
     func regions(for face: Tile) -> (cells: [[Vector]], m: Int, n: Int)? {
         let order = face.kind.family.order
         let ring = Tile(face.kind, turn: face.turn).vertices
+        guard keys.count == ring.count, signs.count == ring.count else { return nil }
         if let socolarKeys, socolarKeys.count != ring.count { return nil }
         func vector(_ p: CGPoint) -> Vector { Vector(p.x, p.y) }
         func unit(_ k: Int) -> Vector { vector(Vertex.unit(k, order: order).point) }
@@ -99,29 +93,20 @@ struct ConversionArrows {
             return polygon.count >= 3
         }) else { return nil }
 
-        // An edge sign is sign((w + p) · e + 1/2). Keep both sides when
-        // the sign is unknown and let the independent line check decide.
-        var cells = [polygon]
+        // An edge sign is sign((w + p) · e + 1/2).
         for (i, p) in points.enumerated() {
             let e = points[(i+1) % points.count] - p
-            let options = signs.map { [$0[i]] } ?? [-1, 1]
-            var next = [[Vector]]()
-            for cell in cells {
-                for sign in options {
-                    let s = Double(sign)
-                    let part = Self.clip(cell, -s * e, s * (0.5 + Self.dot(p, e)))
-                    guard part.count >= 3 else { continue }
-                    var area = 0.0
-                    for j in 1..<(part.count - 1) {
-                        let a = part[j] - part[0], b = part[j+1] - part[0]
-                        area += a.x*b.y - a.y*b.x
-                    }
-                    if area > 1e-10 { next.append(part) }
-                }
-            }
-            cells = next
+            let s = Double(signs[i])
+            polygon = Self.clip(polygon, -s * e, s * (0.5 + Self.dot(p, e)))
+            guard polygon.count >= 3 else { return nil }
         }
-        return (cells, m, n)
+        var area = 0.0
+        for j in 1..<(polygon.count - 1) {
+            let a = polygon[j] - polygon[0], b = polygon[j+1] - polygon[0]
+            area += a.x*b.y - a.y*b.x
+        }
+        guard area > 1e-10 else { return nil }
+        return ([polygon], m, n)
     }
 
     #endif

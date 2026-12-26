@@ -10,6 +10,19 @@ public enum LineConflictSite: Sendable {
 /// One pass over a patch's exposed edges, including boundaries of holes.
 /// "Forced" means one local fit remains after any requested line tests.
 public struct BoundaryAnalysis: Sendable {
+    /// Revalidate each marked tile against the occupied patch and all earlier
+    /// additions. A single bad contact invalidates the entire proposed batch.
+    public static func compatible(_ additions: [Tile], with tiles: [Tile]) -> Bool {
+        let family = (tiles.first ?? additions.first)?.kind.family
+        var previous = Neighborhoods(tiles)
+        for tile in additions {
+            guard !Task.isCancelled, tile.kind.family == family,
+                  previous.patch(near: tile.center).check(tile) == .legal else { return false }
+            previous.insert(tile)
+        }
+        return true
+    }
+
     public let forcedEdges: [Edge]
     public let blockedEdges: [Edge]
     /// Distinct forced tiles, in order of first encounter on Patch.boundary.
@@ -143,13 +156,7 @@ public struct BoundaryAnalysis: Sendable {
         } else {
             // Several moves together can invalidate a star or disagree
             // on a new shared key, edge arrow or bar crossing.
-            var previous = Neighborhoods(tiles.first?.kind.family.isPenrose == false ? tiles : [])
-            incompatible = unique.contains { tile in
-                if Task.isCancelled { return true }
-                if previous.patch(near: tile.center).check(tile) != .legal { return true }
-                previous.insert(tile)
-                return false
-            }
+            incompatible = !Self.compatible(unique, with: tiles.first?.kind.family.isPenrose == false ? tiles : [])
         }
         if Task.isCancelled {
             self = Self(withholding: nil)
