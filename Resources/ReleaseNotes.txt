@@ -1,7 +1,5 @@
-Penrose 0.9.6
+Penrose 0.9.7
 
-• Open older boards as unsaved copies. Cancel leaves your current tab and the original file untouched. If you choose Later for a previous session, use File → Import Earlier Session… to return to it.
-• New files keep the complete Socolar vertex keys. File → Export Copy for 0.9.5… checks that the older format can preserve your markings.
-• Conversions involving Boyle’s C4 or F4 check the return trip. Amber shows source pieces at risk. Review a partial result in a separate tab and use Show preserved source to return to the original.
-• Socolar inflation carries the printed keys through each local substitution. Square–triangle inflation leaves boundary gaps for you to inspect.
-• Find fill leaves ambiguous holes open. It checks the whole proposed fill again before placing any tile.
+• The selected tab expands to show more of a long board name. Hover over the tab to see the full name or file path.
+• Older boards open as protected copies without a prompt when all markings are preserved. Reopening an unchanged file selects its existing unedited copy.
+• If markings are missing, Penrose still asks before using saved rotations. Save edits under a new name to keep the original file intact.

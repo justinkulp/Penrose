@@ -1,14 +1,15 @@
 # Saved boards across releases
 
-## Penrose 0.9.6 stability update
+## Format 4 (introduced in Penrose 0.9.6)
 
 Penrose saves **format 4**. This protects explicit Socolar key sectors, per-corner claims and conversion records from readers that would discard them. The workspace includes all seven boards that have been visited. Local filenames, tab history and recovery snapshots stay on the Mac.
 
 ### Opening an earlier file
 
-- **Open Migrated Copy** opens an unsaved tab. **Cancel** leaves the file closed, the current tab untouched and the Recent list unchanged. Open the file again whenever you want.
+- Penrose 0.9.6 asked before every format 1–3 import. Penrose 0.9.7 opens an exact copy quietly and keeps the original protected. A newly created compatibility export also uses format 3.
+- Reopening the same unchanged source selects its unchanged copy. Editing the copy marks it unsaved. If the original moves or changes, Penrose asks before closing the copy.
 - Saved coordinates, turns, hands, registrations and conflicting marks stay in place. With `fixedA1` true, an absent `a1` means the tile’s own rotated markings. Earlier Socolar arrows can look different under the corrected convention introduced in 0.9.5.
-- If the file predates fixed markings, the alert counts unregistered Ammann–Beenker and Socolar tiles. Cancel is the default. **Use Rotations in Copy** explicitly adopts the stored turns for those tiles. Their historical arrows and lines cannot be verified. No component fit runs at import. Statistics keeps the affected counts, even after saving and reopening.
+- When a file lacks the fixed-markings flag and some registrations, the alert counts the affected Ammann–Beenker and Socolar tiles. Cancel is the default. **Use Rotations in Copy** explicitly adopts the stored turns for those tiles. Their historical arrows and lines cannot be verified. No component fit runs at import. Statistics keeps the affected counts, even after saving and reopening.
 - Use **Save Boards As…** with a new name or location. Penrose encodes and checks the whole workspace before writing. Earlier and newer formats are protected from replacement. The new file opens normally thereafter. If you need to see a historical rendering, open the untouched original in its original app version.
 
 ### Earlier sessions

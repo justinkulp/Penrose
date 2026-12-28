@@ -26,21 +26,19 @@ import SwiftUI
             GeometryReader { proxy in
                 // Reserve the same space even when idle so a drag never shifts the tabs.
                 let available = proxy.size.width - ClusterBadge.width - 31
-                let width = min(216, max(116, available / CGFloat(max(1, items.count))))
-                let overflow = width * CGFloat(items.count) > available + 0.5
+                let layout = TabStripLayout(items: items, activeID: activeID, available: available)
                 ScrollViewReader { reader in
                     HStack(spacing: 0) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 0) {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                    tab(item, index: index, width: width)
+                                    tab(item, index: index, widths: layout.widths)
                                         .id(item.id)
                                 }
                             }
                         }
-                        .onChange(of: activeID, initial: true) { reader.scrollTo(activeID) }
-                        .onChange(of: available) { reader.scrollTo(activeID) }
-                        if overflow {
+                        .onChange(of: layout, initial: true) { reader.scrollTo(activeID) }
+                        if layout.overflow {
                             Menu {
                                 ForEach(items) { item in
                                     Button {
@@ -71,7 +69,8 @@ import SwiftUI
         .onChange(of: items.map(\.id)) { drag = nil }
     }
 
-    private func tab(_ item: WorkspaceTabItem, index: Int, width: CGFloat) -> some View {
+    private func tab(_ item: WorkspaceTabItem, index: Int, widths: [CGFloat]) -> some View {
+        let width = widths[index]
         let lifted = drag?.id == item.id
         let active = activeID == item.id
         return HStack(spacing: 0) {
@@ -85,7 +84,7 @@ import SwiftUI
                 .overlay {
                     TabHitTarget(id: item.id, select: { studio.selectTab(item.id) },
                                  duplicate: { studio.duplicateTab(item.id) }) { dx, finished in
-                        let move = TabDrag(id: item.id, from: index, dx: dx, width: width, count: items.count)
+                        let move = TabDrag(id: item.id, from: index, dx: dx, widths: widths)
                         if finished {
                             drag = nil
                             if move.to != index { studio.moveTab(item.id, to: move.to) }
@@ -110,8 +109,36 @@ import SwiftUI
             }
         }
         .frame(width: width, height: 34)
-        .offset(x: drag?.offset(for: index, width: width) ?? 0)
+        .offset(x: drag?.offset(for: index) ?? 0)
         .zIndex(lifted ? 1 : 0)
+    }
+}
+
+/// Give a long selected name extra room before shrinking its neighbors.
+/// Track its position too, so a reorder or Save As scrolls the whole tab into view.
+private struct TabStripLayout: Equatable {
+    let activeID: UUID
+    let activeIndex: Int?
+    let available: CGFloat
+    let widths: [CGFloat]
+    var overflow: Bool { widths.reduce(0, +) > available + 0.5 }
+
+    init(items: [WorkspaceTabItem], activeID: UUID, available: CGFloat) {
+        self.activeID = activeID
+        self.available = available
+        activeIndex = items.firstIndex { $0.id == activeID }
+        func ordinary(_ proposed: CGFloat) -> CGFloat { min(216, max(116, proposed)) }
+        var selected = ordinary(available / CGFloat(max(1, items.count)))
+        if let activeIndex {
+            let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+            let text = (items[activeIndex].title as NSString).size(withAttributes: [.font: font])
+            // Close button, balancing inset, padding and a few points for text rounding.
+            let desired = ceil(text.width) + 56
+            let limit = items.count == 1 ? available : available * 0.55
+            selected = max(selected, min(desired, limit, 480))
+        }
+        let other = ordinary((available - selected) / CGFloat(max(1, items.count - 1)))
+        widths = items.map { $0.id == activeID ? selected : other }
     }
 }
 
@@ -146,15 +173,27 @@ private struct TabDrag {
     let from: Int
     let to: Int
     let dx: CGFloat
+    let width: CGFloat
 
-    init(id: UUID, from: Int, dx: CGFloat, width: CGFloat, count: Int) {
+    init(id: UUID, from: Int, dx: CGFloat, widths: [CGFloat]) {
         self.id = id
         self.from = from
-        self.dx = min(CGFloat(count - 1 - from) * width, max(-CGFloat(from) * width, dx))
-        to = from + Int((self.dx / width).rounded())
+        width = widths[from]
+        // The lifted edge crosses each neighbor's midpoint. Each neighbor
+        // slides by the width of the lifted tab to leave a gap for the drop.
+        let step = dx < 0 ? -1 : 1
+        var distance: CGFloat = 0
+        var destination = from
+        for index in stride(from: from + step, to: step < 0 ? -1 : widths.count, by: step) {
+            if abs(dx) >= distance + widths[index] / 2 { destination = index }
+            distance += widths[index]
+            if distance >= abs(dx) { break }
+        }
+        self.dx = CGFloat(step) * min(abs(dx), distance)
+        to = destination
     }
 
-    func offset(for index: Int, width: CGFloat) -> CGFloat {
+    func offset(for index: Int) -> CGFloat {
         if index == from { return dx }
         if from < index && index <= to { return -width }
         if to <= index && index < from { return width }

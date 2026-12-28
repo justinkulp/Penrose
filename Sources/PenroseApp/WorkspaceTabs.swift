@@ -69,6 +69,15 @@ struct WorkspaceTabItem: Identifiable, Equatable, Codable {
         if dirty { baseline = saved }
     }
 
+    // A quiet import can be discarded only while the same original still
+    // exists. The user might have moved or replaced it since opening the tab.
+    var needsSaveOnClose: Bool {
+        if item.isDirty { return true }
+        guard item.url == nil, let source = item.protectedSource else { return false }
+        guard source.isFileURL, let original = try? Workspace.read(Data(contentsOf: source)) else { return true }
+        return original != document
+    }
+
     func markSaved(at url: URL) {
         item.title = url.deletingPathExtension().lastPathComponent
         item.url = url

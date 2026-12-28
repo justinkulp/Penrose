@@ -1349,11 +1349,21 @@ import PenroseCore
             return title.visibleRect.width >= title.bounds.width - 2 && title.bounds.width > 30
         }
         require(tabVisible(lastTab), "Overflow reveals the new tab")
+        let longName = "Socolar dodecapod boundary experiment three"
+        try studio.saveBoard(root.appendingPathComponent(longName + ".json"))
+        require(tabVisible(lastTab), "A renamed active tab stays fully visible in overflow")
+        let expandedWidth = label(lastTab, in: view)?.bounds.width ?? 0
+        require(expandedWidth > 216, "The active tab gives a long filename more room")
         let forward = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
         require(canvas.performKeyEquivalent(with: forward) && studio.activeTabID == third && tabVisible(third),
                 "Keyboard cycling reveals the first tab after wrapping")
+        require((label(lastTab, in: view)?.bounds.width ?? expandedWidth) < expandedWidth,
+                "Long names give back the extra width when inactive")
+        studio.cycleTab(-1)
+        require(studio.activeTabID == lastTab && tabVisible(lastTab), "Cycling back reveals the expanded long name")
+        studio.cycleTab(1)
         studio.newTab()
         let sheetTab = studio.activeTabID
         studio.holesVisible = true

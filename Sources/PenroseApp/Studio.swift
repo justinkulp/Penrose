@@ -26,6 +26,7 @@ struct Workspace: Codable, Equatable {
         let fromVersion: Int
         let octagonalRotations: Int
         let socolarRotations: Int
+        var needsRotationChoice: Bool { octagonalRotations > 0 || socolarRotations > 0 }
     }
     // The original board itself is the evidence. Never synthesize it from the
     // preview or silently reuse this record after either board has changed.
@@ -212,7 +213,7 @@ struct Workspace: Codable, Equatable {
         if octagonalConversion != nil || dodecagonalConversion != nil {
             throw BoardError.incompatible("Version 0.9.5 cannot retain the conversion record and its boundary evidence.")
         }
-        if let migration, migration.octagonalRotations > 0 || migration.socolarRotations > 0 {
+        if migration?.needsRotationChoice == true {
             throw BoardError.incompatible("Version 0.9.5 cannot flag unverified markings from an earlier import.")
         }
         var copy = self
@@ -851,7 +852,10 @@ struct Workspace: Codable, Equatable {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.directoryURL = (tab.item.url ?? tab.item.protectedSource)?.deletingLastPathComponent() ?? folder
-        let suggestedName = tab.item.title == "Untitled" ? "Penrose" : tab.item.title
+        var suggestedName = tab.item.title == "Untitled" ? "Penrose" : tab.item.title
+        if suggestedName == tab.item.protectedSource?.deletingPathExtension().lastPathComponent {
+            suggestedName += " (copy)"
+        }
         panel.nameFieldStringValue = tab.item.url?.lastPathComponent ?? suggestedName + ".json"
         panel.title = "Save all boards in “\(tab.item.title)”"
         guard panel.runModal() == .OK, let url = panel.url else { return false }
@@ -878,7 +882,7 @@ struct Workspace: Codable, Equatable {
               !onLaunch || session.shouldOfferImport else { return }
         do {
             let copies = try session.earlierCopies()
-            let info = copies.tabs.compactMap { $0.document.migration }
+            let info = copies.tabs.map { $0.document.migration }
             let alert = MigrationPrompt.make(info, file: nil)
             if !copies.skipped.isEmpty {
                 let positions = copies.skipped.map(String.init).joined(separator: ", ")
@@ -926,12 +930,24 @@ struct Workspace: Codable, Equatable {
 
     private func openMigratedCopy(_ state: Workspace, source: URL,
                                   present: @MainActor (NSAlert) -> NSApplication.ModalResponse) -> Bool {
-        let tab = activeTabID
-        guard let info = state.migration,
-              present(MigrationPrompt.make([info], file: source.lastPathComponent)) == .alertFirstButtonReturn,
-              canChangeTabs, activeTabID == tab else { return false }
-        let title = availableTitle(source.deletingPathExtension().lastPathComponent + " (migrated)")
-        insertTab(WorkspaceTab(state, title: title, dirty: true, protectedSource: source))
+        guard let info = state.migration else { return false }
+        // Read the source again before reusing a tab. Either side can have
+        // changed, and a saved branch may still protect the same original.
+        if let copy = tabs.first(where: {
+            $0.item.url == nil && $0.item.protectedSource == source && $0.document == state
+        }) {
+            selectTab(copy.item.id)
+            return true
+        }
+        if info.needsRotationChoice {
+            let tab = activeTabID
+            guard present(MigrationPrompt.make([info], file: source.lastPathComponent)) == .alertFirstButtonReturn,
+                  canChangeTabs, activeTabID == tab else { return false }
+        }
+        // An exact import is reproducible from disk until the first edit.
+        // Adopting unrecorded rotations is itself an edit.
+        let title = availableTitle(source.deletingPathExtension().lastPathComponent)
+        insertTab(WorkspaceTab(state, title: title, dirty: info.needsRotationChoice, protectedSource: source))
         return true
     }
 
@@ -1060,11 +1076,13 @@ extension Studio {
     func closeTab(_ id: UUID) {
         guard canChangeTabs, let index = tabs.firstIndex(where: { $0.item.id == id }) else { return }
         let tab = tabs[index]
-        if tab.item.isDirty {
+        if tab.needsSaveOnClose {
             let alert = NSAlert()
             alert.messageText = "Save changes to “\(tab.item.title)” before closing?"
             let location = tab.item.url.map { $0.path + "\n\n" } ?? ""
-            alert.informativeText = location + "Unsaved changes to the boards in this tab will be lost."
+            alert.informativeText = tab.item.isDirty
+                ? location + "Unsaved changes to the boards in this tab will be lost."
+                : "The original file changed or is no longer available. Save a copy to keep the boards in this tab."
             alert.addButton(withTitle: "Save…")
             alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
             alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true

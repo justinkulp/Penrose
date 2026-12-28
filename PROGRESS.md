@@ -2,11 +2,16 @@
 
 Develop locally. The GitHub repository is public. Push milestones and publish signed updates only with consent. The running copy may contain the user's current work. Do not quit it automatically. Use the isolated UI check in AGENTS.md.
 
-- Penrose 0.9.6 (build 18) includes seven boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, three conversion pairs, forced moves, hole search, P3 decapods and PDF/SVG export.
+- Penrose 0.9.7 (build 19) includes seven boards, the optional folder tree (⌘B), preferences, scroll cycling, inflation, three conversion pairs, forced moves, hole search, P3 decapods and PDF/SVG export.
 - A toggles lines. The Ammann–Beenker and Socolar boards now default to the refined Boyle–Steinhardt A1 decoration. Their Markings menus retain the earlier overlays. The Stampfli square–triangle board retains edge colors.
-- The experimental C4 and F4 boards have independent red and blue patterns and local edge checks. New saves use format 4. Opening earlier boards offers a separate migrated copy. See [saved boards](Docs/BoardCompatibility.md).
+- The experimental C4 and F4 boards have independent red and blue patterns and local edge checks. New saves use format 4. Earlier boards open as protected copies. See [saved boards](Docs/BoardCompatibility.md).
 - The decapod builder grows ten outward worms of length 2–10,000. The canvas caches placed tiles at native resolution. Drag the scrollbars or hold Space while scrolling to pan.
 - The welcome card opens release notes. The seasonal Dock icon defaults to December 23 through January 2. The Cheer skin is opt-in. Leave the running version open for the user to save and reopen.
+
+## Changes in 0.9.7
+
+- Long titles get more space in the selected tab. Dragging accounts for the different tab widths.
+- Exact imports of earlier files open quietly. Reopening an unchanged file selects its unchanged copy. Missing markings still require confirmation.
 
 ## Changes in 0.9.6
 

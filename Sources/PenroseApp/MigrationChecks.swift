@@ -14,16 +14,28 @@ import PenroseCore
         obj["fixedA1"] = fixed
         return try JSONSerialization.data(withJSONObject: obj)
     }
+    func openQuietly(_ studio: Studio, _ url: URL) throws {
+        try studio.readBoard(url) { _ in
+            require(false, "Lossless reads must not ask for migration")
+            return .alertSecondButtonReturn
+        }
+    }
+
     for version in 1...3 {
         let data = try fixture(initial, version, fixed: nil)
         try data.write(to: source)
-        try model.readBoard(source) { alert in
-            require(alert.messageText.contains("before the stability update") &&
-                    alert.buttons.map(\.title) == ["Open Migrated Copy", "Cancel"], "Explain migration for format \(version)")
-            return .alertSecondButtonReturn
-        }
-        require(model.document == initial && model.activeTabID == initialID && model.tabCount == 1 &&
-                model.recent.isEmpty && !model.canUndo, "Cancel changes nothing for format \(version)")
+        try openQuietly(model, source)
+        let copy = model.activeTabID
+        require(model.document.migration?.fromVersion == version && model.lastBoard == nil &&
+                model.tabItems.last?.isDirty == false && model.tabItems.last?.title == "Before",
+                "Quiet protected import for exact format \(version)")
+        model.selectTab(initialID)
+        try openQuietly(model, source)
+        require(model.tabCount == 2 && model.activeTabID == copy, "Reuse the unchanged protected tab")
+        model.closeTab(copy)
+        let bytes = try Data(contentsOf: source)
+        require(bytes == data && model.activeTabID == initialID && model.tabCount == 1,
+                "Close an unchanged import without a second dialog")
     }
     let raw = OtherTilings.example(.socolar)
     let registered = AmmannGrid.preservingFit(raw)
@@ -32,18 +44,42 @@ import PenroseCore
     board.tiles = registered
     let before = try fixture(board, 3, fixed: true)
     try before.write(to: source)
-    try model.readBoard(source) { _ in .alertFirstButtonReturn }
-    require(model.tabCount == 2 && model.lastBoard == nil && model.tabItems.last?.isDirty == true &&
+    try openQuietly(model, source)
+    require(model.tabCount == 2 && model.lastBoard == nil && model.tabItems.last?.isDirty == false &&
             model.document.migration?.socolarRotations == 0 && model.tiles == registered,
-            "Open an unsaved copy with every stored registration intact")
+            "Open a protected copy with every stored registration intact")
+    let imported = model.activeTabID
+    model.remove(0)
+    require(model.tabItems.last?.isDirty == true, "An edit to the copy enables the save prompt")
+    try openQuietly(model, source)
+    require(model.tabCount == 3 && model.activeTabID != imported && model.tiles == registered,
+            "Opening the original leaves independently edited tabs intact")
+    model.closeTab(model.activeTabID)
+    model.selectTab(imported)
+    model.undo()
+    require(model.tiles == registered && model.tabItems.last?.isDirty == false,
+            "Undo returns to the unchanged imported board")
     do {
         try model.saveBoard(source)
         require(false, "Cannot replace the original file")
     } catch BoardError.original {}
     try model.saveBoard(destination)
     let legacy = try model.document.legacyCopy()
+    let compatibleURL = folder.appendingPathComponent("Compatible.json")
+    try legacy.write(to: compatibleURL)
+    let freshExport = Studio(restore: false)
+    try openQuietly(freshExport, compatibleURL)
     let exact = try Workspace.read(legacy)
+    let header = try Workspace.decode(Data(contentsOf: destination))
+    require(freshExport.document == exact && header.version == Workspace.currentVersion,
+            "A new compatibility export opens quietly while Save As writes the current format")
     require(exact == model.document, "The exported 0.9.5 file retains all stored registrations")
+    let protectedTab = WorkspaceTab(exact, protectedSource: compatibleURL)
+    require(!protectedTab.needsSaveOnClose, "Unedited copy matches the original on disk")
+    try fixture(initial, 3, fixed: true).write(to: compatibleURL)
+    require(protectedTab.needsSaveOnClose, "Protect a copy after replacing its original on disk")
+    try FileManager.default.moveItem(at: compatibleURL, to: folder.appendingPathComponent("Moved copy.json"))
+    require(protectedTab.needsSaveOnClose, "Protect a copy when its original has moved")
     let original = try Data(contentsOf: source)
     let reopened = Studio(restore: false)
     try reopened.readBoard(destination) { _ in
@@ -70,14 +106,26 @@ import PenroseCore
         }
     }
     try fixture(board, 3, fixed: false).write(to: source)
+    let oldActive = reopened.activeTabID
+    let oldRecent = reopened.recent
+    var prompted = false
     try reopened.readBoard(source) { alert in
-        require(alert.informativeText.contains("cannot be verified") &&
+        prompted = true
+        require(alert.messageText.contains("markings") && alert.informativeText.contains("cannot be verified") &&
+                alert.buttons.map(\.title) == ["Use Rotations in Copy", "Cancel"] &&
                 alert.buttons.last?.keyEquivalent == "\r", "Missing registrations require an explicit decision")
         return .alertSecondButtonReturn
     }
+    require(prompted && reopened.activeTabID == oldActive && reopened.recent == oldRecent && reopened.tabCount == 2,
+            "Cancel preserves the active tab and Recents")
+    try reopened.readBoard(source) { _ in .alertFirstButtonReturn }
+    require(reopened.tabItems.last?.isDirty == true && reopened.document.migration?.needsRotationChoice == true,
+            "Explicit rotation adoption stays unsaved")
+    try openQuietly(reopened, source)
+    require(reopened.tabCount == 3, "Do not repeat a decision for an unchanged open copy")
     try fixture(board, 999, fixed: true).write(to: source)
     do {
-        try model.readBoard(source)
+        try reopened.readBoard(source)
         require(false, "Refuse a future schema")
     } catch BoardError.unsupported(999) {}
     let future = try Data(contentsOf: source)

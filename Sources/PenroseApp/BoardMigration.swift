@@ -21,28 +21,36 @@ enum BoardError: LocalizedError {
 }
 
 @MainActor enum MigrationPrompt {
-    static func make(_ entries: [Workspace.Migration], file: String?) -> NSAlert {
+    // File format identifies an encoding, not a date. Even a brand-new
+    // compatible export uses format 3. Only missing marks require a choice.
+    static func make(_ entries: [Workspace.Migration?], file: String?) -> NSAlert {
         let alert = NSAlert()
-        let count = entries.reduce(0) { $0 + $1.octagonalRotations + $1.socolarRotations }
+        let octagonal = entries.reduce(0) { $0 + ($1?.octagonalRotations ?? 0) }
+        let socolar = entries.reduce(0) { $0 + ($1?.socolarRotations ?? 0) }
+        let count = octagonal + socolar
         let plural = entries.count > 1
-        let name = file.map { "“\($0)”" } ?? "Your previous session"
-        alert.messageText = "\(name) was saved before the stability update."
-        var message = plural
-            ? "Open \(entries.count) unsaved copies in separate tabs? Your original files and earlier session will stay intact."
-            : "Open a migrated copy in a new tab? Penrose keeps all saved tiles and markings. Save the copy under a different name or in another folder."
+        var message: String
+        if let file {
+            alert.messageText = "Some markings are missing in “\(file)”."
+            message = "Penrose can use the saved rotations in a separate copy. The original file will stay intact."
+        } else {
+            alert.messageText = "Import your earlier Penrose session?"
+            message = plural
+                ? "Open \(entries.count) copies in separate tabs? Your files and earlier session will stay intact."
+                : "Open a copy in a new tab? Your files and earlier session will stay intact."
+        }
         if count > 0 {
             alert.alertStyle = .warning
-            let octagonal = entries.reduce(0) { $0 + $1.octagonalRotations }
-            let affected = [(octagonal, "Ammann–Beenker"), (count - octagonal, "Socolar")]
+            let affected = [(octagonal, "Ammann–Beenker"), (socolar, "Socolar")]
                 .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " and ")
-            message += "\n\nThe older file omitted markings for \(affected) " + (count == 1 ? "tile." : "tiles.")
-            message += " Using saved rotations may change their arrows and lines. The original markings cannot be verified."
+            message += "\n\nThe original markings cannot be verified for \(affected) " + (count == 1 ? "tile." : "tiles.")
+            message += " Using saved rotations may change their arrows and lines."
         }
-        message += file == nil
-            ? "\n\nChoose Later to keep working. You can import the earlier session from the File menu."
-            : "\n\nCancel leaves this file closed and your current tab unchanged."
+        if file == nil {
+            message += "\n\nIf you choose Later, use File → Import Earlier Session… to return to it."
+        }
         alert.informativeText = message
-        let proceed = alert.addButton(withTitle: count > 0 ? "Use Rotations in Copy" : (plural ? "Open Migrated Copies" : "Open Migrated Copy"))
+        let proceed = alert.addButton(withTitle: count > 0 ? "Use Rotations in Copy" : (plural ? "Import Tabs" : "Import Tab"))
         let cancel = alert.addButton(withTitle: file == nil ? "Later" : "Cancel")
         proceed.keyEquivalent = count > 0 ? "" : "\r"
         cancel.keyEquivalent = count > 0 ? "\r" : "\u{1b}"

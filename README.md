@@ -53,7 +53,7 @@ These are the default shortcuts. Use **Settings → Controls** (⌘,) to search,
 
 On launch, **See Updates** opens the notes for this build. From there you can view the GitHub releases in a local build or check for updates in a Sparkle build. Dismiss the welcome with × or start editing.
 
-Each **tab** is a separate workspace with all seven boards. Press **⌘T** for a blank board in the current family. To try two different moves from the same position, right-click a tab and choose **Duplicate Tab**. An unsaved copy opens beside it, including all current edits. Undo in the copy starts at that position. Click a tab to switch. Each tab keeps its own undo history, zoom and pan while open. Drag a tab left or right to rearrange it. A dot marks unsaved changes. Click **×** to close a tab.
+Each **tab** is a separate workspace with all seven boards. The selected tab widens for a long name. Hover to see the full name or file path. Press **⌘T** for a blank board in the current family. To try two different moves from the same position, right-click a tab and choose **Duplicate Tab**. An unsaved copy opens beside it, including all current edits. Undo in the copy starts at that position. Click a tab to switch. Each tab keeps its own undo history, zoom and pan while open. Drag a tab left or right to rearrange it. A dot marks unsaved changes. Click **×** to close a tab.
 
 Open **Boards** with ⌘B or the sidebar icon. Choose a folder to browse its subfolders and JSON files. Click a file to open it in a tab. If it’s already open, Penrose selects that tab and keeps its edits. To reload the file from disk, use **File → Revert to Saved**. You can undo a reload. Press ⌘B again to hide the browser. Expanded folders stay open and the active tab’s file is highlighted. You can also use **File → Open Recent** or drop files or a folder onto the window.
 
@@ -75,7 +75,7 @@ Expand **Statistics** for counts by tile type, holes, exposed edges, edge and ve
 
 Penrose restores your open tabs, their order and unsaved boards on launch. Use ⌘S to save a separate file. Choosing an example replaces only the current board in the active tab. Missing boards start with a sample on first use.
 
-**Older boards** open as unsaved copies after confirmation. Cancel leaves the original closed. For an earlier autosaved session, choose Later and return with **File → Import Earlier Session…**. If historical markings are missing, review the warning before using the saved rotations. New files use format 4. To share a representable workspace with 0.9.5, choose **File → Export Copy for 0.9.5…**. See [board compatibility](Docs/BoardCompatibility.md).
+**Older boards** open as protected copies. Penrose asks for a decision only when markings are missing. Use ⌘S to save edits under a new name. For an earlier autosaved session, choose Later and return with **File → Import Earlier Session…**. New files use format 4. To share a representable workspace with 0.9.5, choose **File → Export Copy for 0.9.5…**. See [board compatibility](Docs/BoardCompatibility.md).
 
 Choose **File → Export Figure…** (⌘P) or click the export icon, then select **PDF** or **SVG** to save the whole current patch as a tightly cropped vector figure. Fills, outlines, visible markings and defects are included. The cursor, selection, grid and hints are omitted.
 
