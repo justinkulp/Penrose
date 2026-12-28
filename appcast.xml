@@ -5,23 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Penrose</title>
         <sparkle:bundleIdentifier>org.penrose-tabletop.Penrose</sparkle:bundleIdentifier>
         <item>
-            <title>0.9.6</title>
-            <pubDate>Sat, 26 Dec 2026 15:19:32 -0500</pubDate>
-            <sparkle:version>18</sparkle:version>
-            <sparkle:shortVersionString>0.9.6</sparkle:shortVersionString>
+            <title>0.9.7</title>
+            <pubDate>Mon, 28 Dec 2026 09:24:46 -0500</pubDate>
+            <sparkle:version>19</sparkle:version>
+            <sparkle:shortVersionString>0.9.7</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.6
+            <description sparkle:format="plain-text"><![CDATA[Penrose 0.9.7
 
-• Open older boards as unsaved copies. Cancel leaves your current tab and the original file untouched. If you choose Later for a previous session, use File → Import Earlier Session… to return to it.
-• New files keep the complete Socolar vertex keys. File → Export Copy for 0.9.5… checks that the older format can preserve your markings.
-• Conversions involving Boyle’s C4 or F4 check the return trip. Amber shows source pieces at risk. Review a partial result in a separate tab and use Show preserved source to return to the original.
-• Socolar inflation carries the printed keys through each local substitution. Square–triangle inflation leaves boundary gaps for you to inspect.
-• Find fill leaves ambiguous holes open. It checks the whole proposed fill again before placing any tile.
+• The selected tab expands to show more of a long board name. Hover over the tab to see the full name or file path.
+• Older boards open as protected copies without a prompt when all markings are preserved. Reopening an unchanged file selects its existing unedited copy.
+• If markings are missing, Penrose still asks before using saved rotations. Save edits under a new name to keep the original file intact.
 ]]></description>
-            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.6/Penrose-0.9.6.zip" length="5491785" type="application/octet-stream" sparkle:edSignature="0Y0i2yzEPDNGQriXaHho5yZ7jP8FN2V386S4yI90YJJAGmyItl1nQoW9YZkzxk2KNr5ARx0SIIErWcWz9h/+BA=="></enclosure>
+            <enclosure url="https://github.com/justinkulp/Penrose/releases/download/v0.9.7/Penrose-0.9.7.zip" length="5501985" type="application/octet-stream" sparkle:edSignature="2p9JMUBnZ7pcZhGGWliDLUMAfeXZluR5TirfToZdOGjauIiojtWe1U8yzuGg3QYFxV3KR5S3Gy+GBRXXQstZBQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: ZN1CuERUOo1EhkyhU9+FrZ9/9z1eiJeqIZZAL29MaOg8N05vf68dhSub/LDwlWewN9w5o3uvdkqPK0HLsFRXDQ==
-length: 2034
+edSignature: PX9pzki3Q/OlIbDJy+B2O6NtMxTHDJ5oiYFUP8f+DS03U1/kcuV77r1ZicaBGDw6ioUE25MEmw+DVwfSqhpnAw==
+length: 1640
 -->
